@@ -386,6 +386,18 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
             f.epsDiluted = (f.netIncome ?? 0) / (f.sharesOutstanding ?? 1)
             f.researchAndDevelopment = rev * 0.06
             f.stockBasedComp = rev * 0.015
+            f.costOfRevenue = rev - (f.grossProfit ?? 0)
+            f.sga = rev * 0.18 * Double.random(in: 0.95...1.05, using: &rng)
+            f.depreciation = rev * 0.04
+            f.receivables = rev * 0.12 * Double.random(in: 0.9...1.1, using: &rng)
+            f.inventory = rev * 0.09 * Double.random(in: 0.9...1.1, using: &rng)
+            f.ppeNet = rev * 0.45
+            f.goodwill = rev * 0.2
+            f.acquisitions = k % 3 == 0 ? rev * 0.04 : 0
+            f.interestExpense = (f.longTermDebt ?? 0) * 0.045
+            f.pretaxIncome = (f.netIncome ?? 0) / 0.79
+            f.incomeTax = (f.pretaxIncome ?? 0) * 0.21
+            f.buybacks = rev * 0.03
             let yield = c.raw["currentDividendYieldTTM"] ?? c.raw["dividendYieldIndicatedAnnual"] ?? 0
             if yield > 0 {
                 let dps = c.price * yield / 100 / pow(1.06, Double(5 - k))     // ~6% annual dividend growth

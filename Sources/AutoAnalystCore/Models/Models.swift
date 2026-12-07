@@ -358,6 +358,18 @@ public struct AnnualFinancials: Codable, Hashable, Sendable, Identifiable {
     public var dividendsPerShare: Double?
     /// Reporting currency (nil = USD). IFRS filers (20-F) often report in EUR, JPY, etc.
     public var currency: String?
+    // Lines used by accounting-quality and capital-allocation analysis.
+    public var receivables: Double?
+    public var inventory: Double?
+    public var costOfRevenue: Double?
+    public var sga: Double?
+    public var depreciation: Double?
+    public var ppeNet: Double?
+    public var goodwill: Double?
+    public var acquisitions: Double?
+    public var interestExpense: Double?
+    public var incomeTax: Double?
+    public var pretaxIncome: Double?
 
     public init(fiscalYear: Int) { self.fiscalYear = fiscalYear }
 

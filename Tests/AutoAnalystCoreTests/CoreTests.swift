@@ -1261,3 +1261,27 @@ final class GlobalCoverageTests: XCTestCase {
         XCTAssertNil(FundamentalsCalculator.derivedValues(years, marketCapUSD: 5_000)["altmanZ"])
     }
 }
+
+final class AccountingQualityTests: XCTestCase {
+    func year(_ y: Int, rev: Double, rec: Double, ni: Double, cfo: Double) -> AnnualFinancials {
+        var f = AnnualFinancials(fiscalYear: y)
+        f.revenue = rev; f.grossProfit = rev * 0.4; f.receivables = rec; f.netIncome = ni; f.operatingCashFlow = cfo
+        f.totalAssets = 1_000; f.currentAssets = 400; f.ppeNet = 300; f.currentLiabilities = 200; f.longTermDebt = 200
+        f.sga = rev * 0.2; f.depreciation = 30; f.inventory = rev * 0.1; f.costOfRevenue = rev * 0.6
+        return f
+    }
+
+    func testNeutralCompanyScoresLowAndAggressiveOneIsFlagged() throws {
+        let steady = [year(2023, rev: 1_000, rec: 100, ni: 100, cfo: 120), year(2024, rev: 1_050, rec: 105, ni: 105, cfo: 125)]
+        let s = try XCTUnwrap(AccountingQuality.analyze(steady))
+        XCTAssertLessThan(s.beneish?.m ?? 0, -2.22)
+        XCTAssertEqual(s.flagCount, 0)
+        // Receivables double, profits far above cash flow.
+        let aggressive = [year(2023, rev: 1_000, rec: 100, ni: 100, cfo: 120), year(2024, rev: 1_300, rec: 320, ni: 200, cfo: 40)]
+        let a = try XCTUnwrap(AccountingQuality.analyze(aggressive))
+        XCTAssertGreaterThan(a.beneish?.m ?? -9, -1.78)
+        XCTAssertTrue(a.flags.contains { $0.name == "Receivables vs sales growth" && $0.status == .flag })
+        XCTAssertTrue(a.flags.contains { $0.name == "Accruals ratio" && $0.status == .flag })
+        XCTAssertTrue(a.trends.contains { $0.series.hasPrefix("DSO") && $0.year == 2024 })
+    }
+}
