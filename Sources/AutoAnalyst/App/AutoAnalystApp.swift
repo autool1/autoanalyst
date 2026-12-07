@@ -9,7 +9,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApplication.shared.activate(ignoringOtherApps: true)
     }
 
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// Keep running with only the menu-bar extra so alerts and the daily brief keep working.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
 }
 
 @main
@@ -18,7 +19,7 @@ struct AutoAnalystApp: App {
     @State private var state = AppState()
 
     var body: some Scene {
-        WindowGroup("AutoAnalyst") {
+        WindowGroup("AutoAnalyst", id: "main") {
             ContentView()
                 .environment(state)
                 .frame(minWidth: 1100, minHeight: 720)
@@ -32,6 +33,14 @@ struct AutoAnalystApp: App {
                     .keyboardShortcut("h", modifiers: [.command, .shift])
             }
         }
+
+        MenuBarExtra {
+            MenuBarContent()
+                .environment(state)
+        } label: {
+            Image(systemName: state.monitor.unreadCount > 0 ? "chart.line.uptrend.xyaxis.circle.fill" : "chart.line.uptrend.xyaxis")
+        }
+        .menuBarExtraStyle(.window)
 
         Settings {
             SettingsView()

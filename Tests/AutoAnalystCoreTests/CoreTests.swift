@@ -805,3 +805,66 @@ final class ValuationHistoryTests: XCTestCase {
         XCTAssertNil(h.first { $0.multiple == .pb })                  // no equity data
     }
 }
+
+final class AlertEngineTests: XCTestCase {
+    func filing(_ id: String, _ form: String = "8-K") -> Filing {
+        Filing(accessionNumber: id, form: form, filedAt: Date(), reportDate: nil, description: "Results", items: "2.02",
+               documentURL: nil, indexURL: nil)
+    }
+
+    func testPriceRuleArmsThenFiresOnceAndRearms() {
+        let rule = AlertRule(kind: .priceAbove, ticker: "AAA", level: 100)
+        var state = AlertState()
+        func run(_ price: Double) -> Int {
+            let r = AlertEngine.evaluate(rules: [rule], snapshot: MonitorSnapshot(quotes: ["AAA": Quote(price: price)]), state: state)
+            state = r.state
+            return r.events.count
+        }
+        XCTAssertEqual(run(105), 0)     // already above on first look: arm only
+        XCTAssertEqual(run(95), 0)      // re-armed
+        XCTAssertEqual(run(101), 1)     // crossed
+        XCTAssertEqual(run(110), 0)     // still above: no repeat
+    }
+
+    func testNewFilingsAndInsiderBuysFireOnlyForNewItems() {
+        let rules = [AlertRule(kind: .newFiling), AlertRule(kind: .insiderBuying)]
+        var snap = MonitorSnapshot(watchlist: ["AAA"])
+        snap.filings["AAA"] = [filing("1"), filing("2", "4")]
+        snap.insiders["AAA"] = [InsiderTransaction(name: "CEO", sharesAfter: nil, change: 1_000, transactionDate: "2026-12-01", price: 10, code: "P")]
+        var r = AlertEngine.evaluate(rules: rules, snapshot: snap, state: AlertState())
+        XCTAssertTrue(r.events.isEmpty)                                    // first run seeds memory
+        snap.filings["AAA"]!.append(filing("3", "10-Q"))
+        snap.filings["AAA"]!.append(filing("4", "4"))                       // form 4 not watched by default
+        snap.insiders["AAA"]!.append(InsiderTransaction(name: "CFO", sharesAfter: nil, change: 500, transactionDate: "2026-12-03", price: 11, code: "P"))
+        r = AlertEngine.evaluate(rules: rules, snapshot: snap, state: r.state)
+        XCTAssertEqual(r.events.count, 2)
+        XCTAssertTrue(r.events.contains { $0.title.contains("10-Q") })
+        XCTAssertTrue(r.events.contains { $0.body.contains("CFO") })
+        r = AlertEngine.evaluate(rules: rules, snapshot: snap, state: r.state)
+        XCTAssertTrue(r.events.isEmpty)
+    }
+
+    func testDailyMoveOncePerDayAndScreenerChanges() {
+        let pid = UUID()
+        let rules = [AlertRule(kind: .dailyMove, level: 4), AlertRule(kind: .screenerChange, profileID: pid, topN: 3)]
+        var snap = MonitorSnapshot(quotes: ["AAA": Quote(price: 10, percentChange: -6.5), "BBB": Quote(price: 5, percentChange: 1)],
+                                   topByProfile: [pid: ["A", "B", "C", "D"]], profileNames: [pid: "Value"], watchlist: ["AAA", "BBB"])
+        var r = AlertEngine.evaluate(rules: rules, snapshot: snap, state: AlertState())
+        XCTAssertEqual(r.events.count, 1)
+        XCTAssertTrue(r.events[0].title.contains("down 6.5%"))
+        snap.topByProfile[pid] = ["A", "C", "E"]
+        r = AlertEngine.evaluate(rules: rules, snapshot: snap, state: r.state)
+        XCTAssertEqual(r.events.count, 1)
+        XCTAssertTrue(r.events[0].body.contains("Entered: E"))
+        XCTAssertTrue(r.events[0].body.contains("Left: B"))
+    }
+
+    func testBriefPromptIncludesFilingsAndBuys() {
+        let day = DailyBriefBuilder.CompanyDay(ticker: "AAA", name: "Alpha", quote: Quote(price: 10, percentChange: 3), headlines: ["Alpha wins contract"],
+                                               filings: [filing("9")], insiderBuys: [])
+        let p = DailyBriefBuilder.prompt(date: Date(), companies: [day], macro: ["vix: 15"], alerts: [])
+        XCTAssertTrue(p.contains("Alpha wins contract"))
+        XCTAssertTrue(p.contains("8-K"))
+        XCTAssertTrue(p.contains("+3.00%"))
+    }
+}

@@ -11,6 +11,8 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case compare = "Compare"
     case journal = "Thesis Journal"
     case watchlist = "Watchlist"
+    case alerts = "Alerts"
+    case brief = "Daily Brief"
 
     var id: String { rawValue }
 
@@ -23,6 +25,8 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .compare: return "rectangle.split.3x1"
         case .journal: return "book.closed"
         case .watchlist: return "star"
+        case .alerts: return "bell"
+        case .brief: return "newspaper"
         }
     }
 }
@@ -70,6 +74,7 @@ final class AppState {
     var compareTickers: [String] = []
     let compareModel = CompareModel()
     let agentModel = AgentModel()
+    let monitor = Monitor()
     /// Per-company research notes (ticker → markdown), persisted.
     var notes: [String: String] = [:]
 
@@ -155,6 +160,8 @@ final class AppState {
         watchlist = await store.load([String].self, from: StoreFiles.watchlist) ?? []
         notes = await store.load([String: String].self, from: StoreFiles.notes) ?? [:]
         reloadUniverse()
+        await monitor.load()
+        monitor.start(self)
     }
 
     /// Demo mode uses the built-in fictional universe; live mode loads the last synced universe from disk.

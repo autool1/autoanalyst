@@ -15,9 +15,12 @@ struct ContentView: View {
                     }
                 }
                 Section("Library") {
-                    ForEach([SidebarItem.journal, .watchlist]) { item in
+                    ForEach([SidebarItem.journal, .watchlist, .brief]) { item in
                         Label(item.rawValue, systemImage: item.icon).tag(item)
                     }
+                    Label(SidebarItem.alerts.rawValue, systemImage: SidebarItem.alerts.icon)
+                        .badge(state.monitor.unreadCount)
+                        .tag(SidebarItem.alerts)
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210)
@@ -42,6 +45,8 @@ struct ContentView: View {
         case .compare: CompareView()
         case .journal: JournalView()
         case .watchlist: WatchlistView()
+        case .alerts: AlertsView()
+        case .brief: BriefView()
         }
     }
 }
