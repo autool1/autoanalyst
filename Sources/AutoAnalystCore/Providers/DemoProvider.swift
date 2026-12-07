@@ -462,3 +462,36 @@ extension DemoProvider: EarningsCalendarProvider, MacroCalendarProvider {
     }
 }
 
+// MARK: - Demo macro history
+
+extension DemoProvider {
+    /// Smooth synthetic series ending at the demo "latest" values.
+    public func observations(_ fredID: String, from: Date) async throws -> [MacroObservation] {
+        let levels: [String: (end: Double, swing: Double, monthly: Bool)] = [
+            "DFF": (3.9, 1.6, false), "DGS10": (4.2, 0.9, false), "DGS2": (3.8, 1.2, false), "T10Y2Y": (0.4, 0.8, false),
+            "T10Y3M": (0.3, 0.9, false), "DGS3MO": (3.7, 1.5, false), "DGS1MO": (3.8, 1.5, false), "DGS6MO": (3.7, 1.4, false),
+            "DGS1": (3.6, 1.3, false), "DGS5": (3.9, 1.0, false), "DGS30": (4.6, 0.7, false),
+            "CPIAUCSL": (320, 0, true), "UNRATE": (4.3, 0.6, true), "PAYEMS": (160_000, 0, true), "A191RL1Q225SBEA": (2.0, 1.5, true),
+            "DCOILWTICO": (68, 14, false), "DHHNGSP": (3.4, 1.2, false), "PCOPPUSDM": (9_800, 900, true), "VIXCLS": (16, 5, false),
+            "BAMLH0A0HYM2": (3.1, 0.8, false), "DTWEXBGS": (122, 4, false), "ICSA": (225_000, 25_000, false),
+        ]
+        guard let spec = levels[fredID] else { throw ProviderError.notFound(fredID) }
+        let step: TimeInterval = spec.monthly ? 30.4375 * 86_400 : 7 * 86_400
+        let n = max(2, Int(Date().timeIntervalSince(from) / step))
+        var rng = SeededRandom(seed: Self.seed(for: fredID))
+        return (0..<n).map { k in
+            let t = Double(k) / Double(n - 1)                    // 0 … 1, last = today
+            let date = from.addingTimeInterval(Double(k) * step)
+            let value: Double
+            switch fredID {
+            case "CPIAUCSL": value = spec.end / pow(1.028, Double(n - 1 - k) / 12)        // 2.8% a year
+            case "PAYEMS": value = spec.end - Double(n - 1 - k) * 140                        // +140k a month
+            default:
+                let wave = sin(t * 3 * .pi) * spec.swing * (1 - t)
+                value = spec.end + wave + Double.random(in: -0.04...0.04, using: &rng) * spec.swing
+            }
+            return MacroObservation(seriesID: fredID, date: DateFormats.ymd.string(from: date), value: value)
+        }
+    }
+}
+

@@ -47,6 +47,31 @@ public protocol FilingsProvider: Sendable {
 
 public protocol MacroProvider: Sendable {
     func latest(_ series: MacroSeries) async throws -> MacroObservation
+    /// Raw observations of any FRED series id since `from`, oldest first.
+    func observations(_ fredID: String, from: Date) async throws -> [MacroObservation]
+}
+
+public extension MacroProvider {
+    /// History of a known series with its transform applied (CPI as YoY %, payrolls as monthly change).
+    func history(_ series: MacroSeries, from: Date) async throws -> [MacroObservation] {
+        let lookback: TimeInterval = series.transform == .level ? 0 : 400 * 86_400
+        let raw = try await observations(series.fredID, from: from.addingTimeInterval(-lookback))
+        let fromString = DateFormats.ymd.string(from: from)
+        switch series.transform {
+        case .level:
+            return raw
+        case .yoyPercent:
+            guard raw.count > 12 else { return [] }
+            return (12..<raw.count).map { i in
+                MacroObservation(seriesID: series.fredID, date: raw[i].date, value: (raw[i].value / raw[i - 12].value - 1) * 100)
+            }.filter { $0.date >= fromString }
+        case .monthlyChange:
+            guard raw.count > 1 else { return [] }
+            return (1..<raw.count).map { i in
+                MacroObservation(seriesID: series.fredID, date: raw[i].date, value: raw[i].value - raw[i - 1].value)
+            }.filter { $0.date >= fromString }
+        }
+    }
 }
 
 /// Tries each price source in turn: e.g. Tiingo (if a key is set), then Stooq, then Finnhub.

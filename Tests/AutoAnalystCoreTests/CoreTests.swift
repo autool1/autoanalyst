@@ -942,3 +942,47 @@ final class SimilarityTests: XCTestCase {
         XCTAssertTrue(sameSector.allSatisfy { $0.entry.sector == "Tech" })
     }
 }
+
+final class MacroTests: XCTestCase {
+    func obs(_ values: [Double], id: String = "X") -> [MacroObservation] {
+        values.enumerated().map { i, v in
+            MacroObservation(seriesID: id, date: DateFormats.ymd.string(from: Date(timeIntervalSince1970: Double(i) * 31 * 86_400)), value: v)
+        }
+    }
+
+    func testSahmRule() {
+        let flat = obs(Array(repeating: 4.0, count: 15))
+        XCTAssertEqual(MacroAnalyzer.sahm(flat) ?? -1, 0, accuracy: 1e-9)
+        let rising = obs(Array(repeating: 3.5, count: 12) + [4.0, 4.2, 4.4])
+        XCTAssertEqual(MacroAnalyzer.sahm(rising) ?? 0, 4.2 - 3.5, accuracy: 1e-9)
+    }
+
+    func testRegimeClassification() {
+        let calm: [String: [MacroObservation]] = [
+            "T10Y2Y": obs(Array(repeating: 0.8, count: 300)), "UNRATE": obs(Array(repeating: 4.0, count: 20)),
+            "BAMLH0A0HYM2": obs(Array(repeating: 3.0, count: 300)), "A191RL1Q225SBEA": obs([2.5, 2.4]),
+            "CPI_YOY": obs([2.2, 2.1, 2.1, 2.0, 2.1, 2.0, 2.0]),
+        ]
+        let r = MacroAnalyzer.analyze(history: calm)
+        XCTAssertEqual(r.growth, "Expansion")
+        XCTAssertEqual(r.inflation, "Near target")
+        let stress: [String: [MacroObservation]] = [
+            "T10Y2Y": obs(Array(repeating: -0.4, count: 300)), "UNRATE": obs(Array(repeating: 3.5, count: 12) + [4.0, 4.2, 4.4]),
+            "BAMLH0A0HYM2": obs(Array(repeating: 3.0, count: 260) + Array(repeating: 6.5, count: 40)), "A191RL1Q225SBEA": obs([1.0, -0.5]),
+            "CPI_YOY": obs([3.0, 3.2, 3.4, 3.6, 3.8, 4.0, 4.3]),
+        ]
+        let s = MacroAnalyzer.analyze(history: stress)
+        XCTAssertEqual(s.growth, "Contraction risk")
+        XCTAssertEqual(s.inflation, "Re-accelerating")
+    }
+
+    func testHistoryTransformsYoY() async throws {
+        let demo = DemoProvider()
+        let from = Date().addingTimeInterval(-3 * 365 * 86_400)
+        let cpi = try await demo.history(.cpiInflation, from: from)
+        XCTAssertFalse(cpi.isEmpty)
+        XCTAssertEqual(cpi.last?.value ?? 0, 2.8, accuracy: 0.2)
+        let payrolls = try await demo.history(.payrolls, from: from)
+        XCTAssertEqual(payrolls.last?.value ?? 0, 140, accuracy: 1)
+    }
+}

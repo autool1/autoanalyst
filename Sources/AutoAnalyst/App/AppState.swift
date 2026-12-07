@@ -10,6 +10,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case hypothesis = "Hypothesis Creator"
     case compare = "Compare"
     case calendar = "Calendar"
+    case macro = "Macro"
     case journal = "Thesis Journal"
     case watchlist = "Watchlist"
     case alerts = "Alerts"
@@ -25,6 +26,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .hypothesis: return "wand.and.stars"
         case .compare: return "rectangle.split.3x1"
         case .calendar: return "calendar"
+        case .macro: return "globe.americas"
         case .journal: return "book.closed"
         case .watchlist: return "star"
         case .alerts: return "bell"
@@ -79,6 +81,7 @@ final class AppState {
     let compareModel = CompareModel()
     let agentModel = AgentModel()
     let monitor = Monitor()
+    let macroModel = MacroDashboardModel()
     /// Per-company research notes (ticker → markdown), persisted.
     var notes: [String: String] = [:]
 

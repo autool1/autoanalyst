@@ -164,3 +164,14 @@ extension FREDProvider: MacroCalendarProvider {
         }
     }
 }
+
+extension FREDProvider {
+    public func observations(_ fredID: String, from: Date) async throws -> [MacroObservation] {
+        guard !apiKey.isEmpty else { throw ProviderError.missingAPIKey("FRED") }
+        let url = URL.make("https://api.stlouisfed.org", "/fred/series/observations",
+                           ["series_id": fredID, "api_key": apiKey, "file_type": "json", "sort_order": "asc",
+                            "observation_start": DateFormats.ymd.string(from: from)])
+        let r = try await http.getJSON(url, as: Response.self)
+        return r.observations.compactMap { o in Double(o.value).map { MacroObservation(seriesID: fredID, date: o.date, value: $0) } }
+    }
+}
