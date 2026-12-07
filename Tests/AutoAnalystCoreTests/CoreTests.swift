@@ -382,3 +382,80 @@ final class FilingReaderTests: XCTestCase {
         XCTAssertEqual(FilingFormat.compact(2_500_000_000, unit: "shares"), "2.50B shares")
     }
 }
+
+final class ValuationTests: XCTestCase {
+    func testDCFMatchesHandCalculation() throws {
+        // Flat 0% growth, 10% discount, 0% terminal: value = FCF/r (perpetuity).
+        let i = DCFInputs(baseFCF: 100, growthStage1: 0, growthStage2: 0, fade: false, terminalGrowth: 0,
+                          discountRate: 10, netCash: 50, sharesOutstanding: 10)
+        let r = try DCF.run(i)
+        XCTAssertEqual(r.enterpriseValue, 1_000, accuracy: 1e-6)
+        XCTAssertEqual(r.valuePerShare, 105, accuracy: 1e-6)
+        XCTAssertThrowsError(try DCF.run(DCFInputs(baseFCF: 1, growthStage1: 0, growthStage2: 0, terminalGrowth: 9,
+                                                   discountRate: 8, sharesOutstanding: 1)))
+    }
+
+    func testGrowthFadeLandsOnStage2() {
+        let path = DCF.growthPath(DCFInputs(baseFCF: 1, growthStage1: 20, growthStage2: 4, sharesOutstanding: 1))
+        XCTAssertEqual(path.count, 10)
+        XCTAssertEqual(path[0], 20)
+        XCTAssertEqual(path[4], 20)
+        XCTAssertEqual(path[9], 4, accuracy: 1e-9)
+        XCTAssertTrue(path[5] < 20 && path[5] > 4)
+    }
+
+    func testReverseDCFRoundTrips() throws {
+        var i = DCFInputs(baseFCF: 1_000, growthStage1: 12, growthStage2: 3, terminalGrowth: 2.5, discountRate: 9,
+                          netCash: -500, sharesOutstanding: 100)
+        let price = try DCF.run(i).valuePerShare
+        i.growthStage1 = 0
+        XCTAssertEqual(try XCTUnwrap(DCF.impliedStage1Growth(i, price: price)), 12, accuracy: 1e-4)
+        i.growthStage1 = 12
+        XCTAssertEqual(try XCTUnwrap(DCF.impliedDiscountRate(i, price: price)), 9, accuracy: 1e-4)
+        let grid = DCF.sensitivity(i, discountRates: [8, 9, 10], terminalGrowths: [2, 2.5, 3])
+        XCTAssertEqual(grid[1][1] ?? 0, price, accuracy: 1e-6)
+        XCTAssertGreaterThan(grid[0][1] ?? 0, grid[2][1] ?? 0)   // lower discount rate, higher value
+    }
+
+    func testBlackScholesKnownValueAndParity() {
+        // Hull's textbook example: S=42, K=40, r=10%, σ=20%, T=0.5 → call 4.76, put 0.81.
+        let i = OptionInputs(spot: 42, strike: 40, years: 0.5, volatility: 0.2, rate: 0.1)
+        let c = BlackScholes.evaluate(.call, i), p = BlackScholes.evaluate(.put, i)
+        XCTAssertEqual(c.price, 4.76, accuracy: 0.01)
+        XCTAssertEqual(p.price, 0.81, accuracy: 0.01)
+        XCTAssertEqual(c.price - p.price, 42 - 40 * exp(-0.1 * 0.5), accuracy: 1e-9)   // put–call parity
+        XCTAssertEqual(c.delta - p.delta, 1, accuracy: 1e-9)
+        XCTAssertEqual(c.gamma, p.gamma, accuracy: 1e-12)
+        XCTAssertLessThan(c.theta, 0)
+    }
+
+    func testImpliedVolRecoversInput() throws {
+        let i = OptionInputs(spot: 100, strike: 120, years: 0.75, volatility: 0.37, rate: 0.04, dividendYield: 0.01)
+        for kind in OptionKind.allCases {
+            let premium = BlackScholes.evaluate(kind, i).price
+            XCTAssertEqual(try XCTUnwrap(BlackScholes.impliedVolatility(kind, premium: premium, i)), 0.37, accuracy: 1e-5)
+        }
+        XCTAssertNil(BlackScholes.impliedVolatility(.call, premium: 0.0001, OptionInputs(spot: 100, strike: 50, years: 1, volatility: 0.2, rate: 0)))
+    }
+
+    func testHistoricalVolatility() {
+        // Alternating ±1% daily moves → σ_daily ≈ 1%, annualised ≈ 15.9%.
+        var price = 100.0
+        let bars: [PriceBar] = (0..<100).map { n in
+            price *= n % 2 == 0 ? 1.01 : 1 / 1.01
+            return PriceBar(date: Date(timeIntervalSince1970: Double(n) * 86_400), open: price, high: price, low: price, close: price, volume: 0)
+        }
+        XCTAssertEqual(BlackScholes.historicalVolatility(bars) ?? 0, 0.01 * 252.0.squareRoot(), accuracy: 0.002)
+    }
+
+    func testPayoffAndBreakevens() {
+        let legs = [OptionLeg(instrument: .call, quantity: 1, strike: 100, premium: 5)]
+        let curve = Payoff.curve(legs, around: 100)
+        XCTAssertEqual(Payoff.breakevens(curve).first ?? 0, 105, accuracy: 0.5)
+        XCTAssertEqual(curve.first?.profit, -500)
+        XCTAssertEqual(Payoff.netDebit(legs), 500)
+        let condor = OptionStrategy.ironCondor.legs(spot: 100, years: 0.25, volatility: 0.3, rate: 0.04, dividendYield: 0)
+        XCTAssertLessThan(Payoff.netDebit(condor), 0)   // credit strategy
+        XCTAssertEqual(Payoff.breakevens(Payoff.curve(condor, around: 100)).count, 2)
+    }
+}

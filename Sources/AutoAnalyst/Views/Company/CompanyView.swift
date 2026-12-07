@@ -8,7 +8,7 @@ struct CompanyView: View {
     @State private var tab: Tab = .overview
 
     enum Tab: String, CaseIterable, Identifiable {
-        case overview = "Overview", financials = "Financials", analysts = "Analysts", news = "News"
+        case overview = "Overview", financials = "Financials", valuation = "Valuation", analysts = "Analysts", news = "News"
         case filings = "Filings & Releases", reader = "Filing reader", ownership = "Ownership", peers = "Peers"
         var id: String { rawValue }
     }
@@ -31,6 +31,7 @@ struct CompanyView: View {
                 switch tab {
                 case .overview: OverviewSection(model: model)
                 case .financials: FinancialsSection(model: model)
+                case .valuation: ValuationView(company: model)
                 case .analysts: AnalystSection(model: model)
                 case .news: NewsSection(model: model)
                 case .filings:

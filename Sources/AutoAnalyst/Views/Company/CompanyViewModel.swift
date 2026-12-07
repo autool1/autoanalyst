@@ -29,10 +29,12 @@ final class CompanyViewModel {
 
     /// Lives here so the reader keeps its filing and conversation when switching tabs.
     let reader: FilingReaderModel
+    let valuation: ValuationModel
 
     init(ticker: String) {
         self.ticker = ticker
         self.reader = FilingReaderModel(ticker: ticker)
+        self.valuation = ValuationModel(ticker: ticker)
     }
 
     func loadAll(_ state: AppState) async {
