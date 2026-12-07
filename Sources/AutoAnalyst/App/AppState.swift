@@ -213,7 +213,7 @@ final class AppState {
                     self.startEdgarDeepSync()
                     return
                 }
-            } catch is CancellationError {
+            } catch let e where e is CancellationError || Task.isCancelled {
                 // stopped by the user; partial results were saved
             } catch {
                 self?.syncError = error.localizedDescription
@@ -253,7 +253,7 @@ final class AppState {
                 let covered = updated.filter { $0.values[ParameterID.piotroskiF.rawValue] != nil }.count
                 self?.universe = updated
                 self?.edgarMessage = "EDGAR data added for \(covered) of \(updated.count) companies (FY\(EdgarDeepSync.latestCompleteYear()))."
-            } catch is CancellationError {
+            } catch let e where e is CancellationError || Task.isCancelled {
             } catch {
                 self?.edgarMessage = error.localizedDescription
             }

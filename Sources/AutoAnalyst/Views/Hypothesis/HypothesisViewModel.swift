@@ -115,7 +115,7 @@ final class HypothesisViewModel {
                 conversation.append(ChatTurn(role: "assistant", displayText: p.summary, contentJSON: response.contentJSON))
                 finish(response)
                 save(state)
-            } catch is CancellationError {
+            } catch let e where e is CancellationError || Task.isCancelled {
                 status = "Stopped."
             } catch {
                 self.error = error.localizedDescription
@@ -154,7 +154,7 @@ final class HypothesisViewModel {
                 }
                 finish(response)
                 save(state)
-            } catch is CancellationError {
+            } catch let e where e is CancellationError || Task.isCancelled {
                 status = "Stopped."
             } catch {
                 self.error = error.localizedDescription

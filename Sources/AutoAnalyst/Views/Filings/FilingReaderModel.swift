@@ -155,7 +155,7 @@ final class FilingReaderModel {
                 apiHistory.append(AnthropicClient.Message(turn: ChatTurn(role: "assistant", displayText: r.text, contentJSON: r.contentJSON)))
                 usage = "\(r.model) · \(r.inputTokens) in / \(r.outputTokens) out" + (r.usedFallback ? " · fallback model" : "")
                 if r.stopReason == "max_tokens" { askError = "The answer was cut off at the length limit." }
-            } catch is CancellationError {
+            } catch let e where e is CancellationError || Task.isCancelled {
             } catch {
                 askError = error.localizedDescription
                 // Drop the unanswered question so the next one starts cleanly.
@@ -193,7 +193,7 @@ final class FilingReaderModel {
                 if r.stopReason == "max_tokens" { throw AnthropicClient.ClaudeError.truncated }
                 if selected == filing { summary = try FilingAnalyst.parseSummary(r.text) }
                 usage = "\(r.model) · \(r.inputTokens) in / \(r.outputTokens) out" + (r.usedFallback ? " · fallback model" : "")
-            } catch is CancellationError {
+            } catch let e where e is CancellationError || Task.isCancelled {
             } catch {
                 summaryError = error.localizedDescription
             }

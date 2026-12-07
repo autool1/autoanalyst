@@ -190,7 +190,7 @@ struct JournalDetailView: View {
                 if r.stopReason == "max_tokens" { throw AnthropicClient.ClaudeError.truncated }
                 let review = try ResearchAssistant.decode(CheckInReview.self, from: r.text)
                 addCheckIn(review: review, model: r.model, price: today.price)
-            } catch is CancellationError {
+            } catch let e where e is CancellationError || Task.isCancelled {
             } catch {
                 self.error = error.localizedDescription
             }

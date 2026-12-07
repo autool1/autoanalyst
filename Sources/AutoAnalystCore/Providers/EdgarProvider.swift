@@ -114,6 +114,9 @@ public struct EdgarProvider: FilingsProvider {
     }
 
     public func filingNumbers(_ ticker: String, filing: Filing) async throws -> FilingNumbers? {
+        // Only periodic reports carry financial statements; skip the multi-MB facts download otherwise.
+        let form = filing.form.uppercased()
+        guard form.hasPrefix("10-K") || form.hasPrefix("10-Q") || form.hasPrefix("20-F") || form.hasPrefix("40-F") else { return nil }
         try checkConfigured()
         let cik = try await cik(for: ticker)
         return XBRLFacts.filingNumbers(from: try await companyFacts(cik: cik), filing: filing)

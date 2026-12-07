@@ -124,7 +124,7 @@ struct IdeaToProfileSheet: View {
                 let d = try ResearchAssistant.decode(ProfileDraft.self, from: r.text)
                 draft = d
                 profile = ProfileBuilder.profile(from: d, knownSectors: Set(sectors), knownCountries: Set(countries))
-            } catch is CancellationError {
+            } catch let e where e is CancellationError || Task.isCancelled {
             } catch {
                 self.error = error.localizedDescription
             }

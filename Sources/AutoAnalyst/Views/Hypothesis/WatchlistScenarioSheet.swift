@@ -149,7 +149,7 @@ struct WatchlistScenarioSheet: View {
                 if state.watchlist.count > Self.maxCompanies {
                     error = "Only the first \(Self.maxCompanies) watchlist companies were included."
                 }
-            } catch is CancellationError {
+            } catch let e where e is CancellationError || Task.isCancelled {
             } catch {
                 self.error = error.localizedDescription
             }
