@@ -1285,3 +1285,37 @@ final class AccountingQualityTests: XCTestCase {
         XCTAssertTrue(a.trends.contains { $0.series.hasPrefix("DSO") && $0.year == 2024 })
     }
 }
+
+final class CapitalAllocationTests: XCTestCase {
+    func testROICUsesAndBuybackTiming() throws {
+        let cal = Calendar(identifier: .gregorian)
+        var years: [AnnualFinancials] = []
+        for (i, y) in [2022, 2023, 2024].enumerated() {
+            var f = AnnualFinancials(fiscalYear: y)
+            f.operatingIncome = 100 + Double(i) * 20
+            f.pretaxIncome = 100; f.incomeTax = 20                // 20% tax
+            f.equity = 400; f.longTermDebt = 200; f.cash = 100     // IC 500
+            f.operatingCashFlow = 120; f.capex = 30; f.dividendsPaid = 20
+            f.buybacks = i == 0 ? 60 : 0                           // all buybacks in the cheap year
+            f.sharesOutstanding = 100 - Double(i) * 2
+            f.epsDiluted = 1
+            f.stockBasedComp = 10
+            years.append(f)
+        }
+        // Price 10 in 2022 (P/E 10), 20 in 2023 and 2024 (P/E 20).
+        var bars: [PriceBar] = []
+        for y in [2022, 2023, 2024] {
+            let d = cal.date(from: DateComponents(year: y, month: 6, day: 1))!
+            let p = y == 2022 ? 10.0 : 20.0
+            bars.append(PriceBar(date: d, open: p, high: p, low: p, close: p, volume: 0))
+        }
+        let r = try XCTUnwrap(CapitalAllocationAnalyzer.analyze(financials: years, bars: bars))
+        XCTAssertEqual(r.years[0].roic ?? 0, 100 * 0.8 / 500 * 100, accuracy: 1e-9)   // 16%
+        XCTAssertEqual(r.buybackWeightedPE ?? 0, 10, accuracy: 1e-9)
+        XCTAssertEqual(r.medianPE ?? 0, 20, accuracy: 1e-9)
+        XCTAssertTrue(r.verdicts.contains { $0.contains("cheaper years") })
+        XCTAssertEqual(r.netShareChange ?? 0, -4, accuracy: 1e-9)
+        XCTAssertEqual(r.uses.first { $0.label == "Buybacks" }?.share ?? 0, 60.0 / 360 * 100, accuracy: 1e-9)
+        XCTAssertEqual(r.sbcOffsetByBuybacks ?? 0, 200, accuracy: 1e-9)
+    }
+}

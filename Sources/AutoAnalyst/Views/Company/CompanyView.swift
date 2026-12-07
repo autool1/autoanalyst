@@ -38,6 +38,7 @@ struct CompanyView: View {
                     FinancialsSection(model: model)
                     DividendCard(model: model)
                     AccountingCard(model: model)
+                    CapitalAllocationCard(model: model)
                 case .valuation: ValuationView(company: model)
                 case .analysts: AnalystSection(model: model)
                 case .news: NewsSection(model: model)
