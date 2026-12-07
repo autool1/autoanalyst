@@ -78,6 +78,11 @@ final class AppState {
     var universeSize: Int = UserDefaults.standard.object(forKey: "universeSize") as? Int ?? 500 {
         didSet { UserDefaults.standard.set(universeSize, forKey: "universeSize") }
     }
+    /// "US" or "Global": whether search covers every exchange Finnhub lists.
+    var globalSearch: Bool = UserDefaults.standard.bool(forKey: "globalSearch") {
+        didSet { UserDefaults.standard.set(globalSearch, forKey: "globalSearch"); rebuildProviders() }
+    }
+
     var forceDemo: Bool = UserDefaults.standard.bool(forKey: "forceDemo") {
         didSet { UserDefaults.standard.set(forceDemo, forKey: "forceDemo"); rebuildProviders(); reloadUniverse() }
     }
@@ -140,7 +145,7 @@ final class AppState {
             market = demo; prices = demo; filings = demo; earningsCalendar = demo; fundsProvider = demo; historicalFundamentals = demo
             isDemo = true
         } else {
-            let finnhub = FinnhubProvider(apiKey: finnhubKey)
+            let finnhub = FinnhubProvider(apiKey: finnhubKey, searchExchange: globalSearch ? nil : "US")
             market = finnhub
             earningsCalendar = finnhub
             var sources: [any PriceHistoryProvider] = []
@@ -207,6 +212,15 @@ final class AppState {
                 self?.universe = saved
             }
         }
+    }
+
+    /// Adds (or refreshes) one company in the screening universe, e.g. a non-US listing found via search.
+    func addToUniverse(_ entry: UniverseEntry) {
+        universe.removeAll { $0.ticker == entry.ticker }
+        universe.append(entry)
+        guard !isDemo else { return }
+        let snapshot = universe
+        Task { try? await store.save(snapshot, to: StoreFiles.universe) }
     }
 
     func saveProfiles() {

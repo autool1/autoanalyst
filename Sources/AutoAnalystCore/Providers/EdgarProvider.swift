@@ -257,15 +257,59 @@ public enum XBRLFacts {
 
     private static let annualForms: Set<String> = ["10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"]
 
-    public static func annualFinancials(from obj: Any, maxYears: Int = 10) -> [AnnualFinancials] {
-        guard let root = obj as? [String: Any], let facts = root["facts"] as? [String: Any],
-              let gaap = facts["us-gaap"] as? [String: Any] else { return [] }
+    /// IFRS (ifrs-full) equivalents used by foreign private issuers filing 20-F / 40-F.
+    static let ifrsConcepts: [(WritableKeyPath<AnnualFinancials, Double?>, [String], unit: String, isFlow: Bool)] = [
+        (\.revenue, ["Revenue", "RevenueFromContractsWithCustomers"], "CUR", true),
+        (\.grossProfit, ["GrossProfit"], "CUR", true),
+        (\.operatingIncome, ["ProfitLossFromOperatingActivities"], "CUR", true),
+        (\.netIncome, ["ProfitLossAttributableToOwnersOfParent", "ProfitLoss"], "CUR", true),
+        (\.epsDiluted, ["DilutedEarningsLossPerShare"], "CUR/shares", true),
+        (\.operatingCashFlow, ["CashFlowsFromUsedInOperatingActivities"], "CUR", true),
+        (\.capex, ["PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities", "PurchaseOfPropertyPlantAndEquipment"], "CUR", true),
+        (\.dividendsPaid, ["DividendsPaidClassifiedAsFinancingActivities", "DividendsPaid"], "CUR", true),
+        (\.researchAndDevelopment, ["ResearchAndDevelopmentExpense"], "CUR", true),
+        (\.sharesOutstanding, ["AdjustedWeightedAverageShares", "WeightedAverageShares"], "shares", true),
+        (\.totalAssets, ["Assets"], "CUR", false),
+        (\.totalLiabilities, ["Liabilities"], "CUR", false),
+        (\.currentAssets, ["CurrentAssets"], "CUR", false),
+        (\.currentLiabilities, ["CurrentLiabilities"], "CUR", false),
+        (\.equity, ["EquityAttributableToOwnersOfParent", "Equity"], "CUR", false),
+        (\.cash, ["CashAndCashEquivalents"], "CUR", false),
+        (\.retainedEarnings, ["RetainedEarnings"], "CUR", false),
+    ]
 
+    public static func annualFinancials(from obj: Any, maxYears: Int = 10) -> [AnnualFinancials] {
+        guard let root = obj as? [String: Any], let facts = root["facts"] as? [String: Any] else { return [] }
+        var gaapYears: [AnnualFinancials] = []
+        if let gaap = facts["us-gaap"] as? [String: Any] {
+            gaapYears = extract(gaap, concepts: concepts, currency: nil, maxYears: maxYears)
+            if gaapYears.contains(where: { $0.revenue != nil || $0.netIncome != nil }) { return gaapYears }
+        }
+        if let ifrs = facts["ifrs-full"] as? [String: Any], let currency = reportingCurrency(ifrs) {
+            let ifrsYears = extract(ifrs, concepts: ifrsConcepts, currency: currency, maxYears: maxYears)
+            if !ifrsYears.isEmpty { return ifrsYears }
+        }
+        return gaapYears
+    }
+
+    /// The currency most IFRS monetary facts are reported in.
+    static func reportingCurrency(_ taxonomy: [String: Any]) -> String? {
+        var counts: [String: Int] = [:]
+        for name in ["Revenue", "ProfitLoss", "Assets", "Equity"] {
+            guard let units = (taxonomy[name] as? [String: Any])?["units"] as? [String: Any] else { continue }
+            for k in units.keys where k.count == 3 && k.uppercased() == k { counts[k, default: 0] += 1 }
+        }
+        return counts.max { $0.value < $1.value }?.key
+    }
+
+    static func extract(_ taxonomy: [String: Any], concepts: [(WritableKeyPath<AnnualFinancials, Double?>, [String], unit: String, isFlow: Bool)],
+                        currency: String?, maxYears: Int) -> [AnnualFinancials] {
         var years: [Int: AnnualFinancials] = [:]
-        for (path, names, unit, isFlow) in concepts {
+        for (path, names, unitTemplate, isFlow) in concepts {
+            let unit = currency.map { unitTemplate.replacingOccurrences(of: "CUR", with: $0) } ?? unitTemplate
             var filled: Set<Int> = []
             for name in names {
-                guard let concept = gaap[name] as? [String: Any], let units = concept["units"] as? [String: Any],
+                guard let concept = taxonomy[name] as? [String: Any], let units = concept["units"] as? [String: Any],
                       let entries = units[unit] as? [[String: Any]] else { continue }
                 // year -> (value, filed date) keeping the most recently filed figure
                 var best: [Int: (Double, String)] = [:]
@@ -289,6 +333,7 @@ public enum XBRLFacts {
                 }
             }
         }
+        if let currency, currency != "USD" { for k in years.keys { years[k]?.currency = currency } }
         return years.values.sorted { $0.fiscalYear < $1.fiscalYear }.suffix(maxYears).map { $0 }
     }
 }
@@ -328,7 +373,10 @@ public enum FundamentalsCalculator {
     public static func derivedValues(_ years: [AnnualFinancials], marketCapUSD: Double?) -> [String: Double] {
         guard let c = years.last else { return [:] }
         var out: [String: Double] = [:]
-        if let mc = marketCapUSD, let z = altmanZ(c, marketCap: mc) { out[ParameterID.altmanZ.rawValue] = z }
+        // Altman Z mixes market cap (USD) with balance-sheet items, so only when both are in USD.
+        if c.currency == nil || c.currency == "USD", let mc = marketCapUSD, let z = altmanZ(c, marketCap: mc) {
+            out[ParameterID.altmanZ.rawValue] = z
+        }
         if years.count >= 2, let f = piotroskiF(current: c, prior: years[years.count - 2]) {
             out[ParameterID.piotroskiF.rawValue] = Double(f)
             if let s1 = c.sharesOutstanding, let s0 = years[years.count - 2].sharesOutstanding, s0 > 0 {

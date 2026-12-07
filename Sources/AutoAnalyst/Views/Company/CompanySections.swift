@@ -9,7 +9,8 @@ struct FinancialsSection: View {
     let model: CompanyViewModel
 
     var body: some View {
-        SectionCard(title: "Annual financials", subtitle: "As reported to the SEC (XBRL). USD.") {
+        SectionCard(title: "Annual financials",
+                    subtitle: "As reported to the SEC (XBRL). " + ((model.financials.value?.last?.currency).map { "Amounts in \($0) (IFRS filer)." } ?? "USD.")) {
             LoadingOrError(state: model.financials) { years in
                 if years.isEmpty {
                     Text("No XBRL financials found (common for foreign filers and very recent IPOs).").foregroundStyle(.secondary)

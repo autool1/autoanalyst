@@ -356,6 +356,8 @@ public struct AnnualFinancials: Codable, Hashable, Sendable, Identifiable {
     public var stockBasedComp: Double?
     /// Declared (or paid) dividends per common share for the fiscal year.
     public var dividendsPerShare: Double?
+    /// Reporting currency (nil = USD). IFRS filers (20-F) often report in EUR, JPY, etc.
+    public var currency: String?
 
     public init(fiscalYear: Int) { self.fiscalYear = fiscalYear }
 

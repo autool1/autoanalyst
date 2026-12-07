@@ -13,8 +13,12 @@ public struct FinnhubProvider: MarketDataProvider, PriceHistoryProvider {
     /// Free tier allows 60 calls/minute; we stay a little under.
     public static let sharedLimiter = RateLimiter(maxRequests: 55, per: 60)
 
-    public init(apiKey: String, limiter: RateLimiter = FinnhubProvider.sharedLimiter) {
+    /// "US" limits search to US listings; nil searches every exchange.
+    public var searchExchange: String?
+
+    public init(apiKey: String, limiter: RateLimiter = FinnhubProvider.sharedLimiter, searchExchange: String? = "US") {
         self.apiKey = apiKey
+        self.searchExchange = searchExchange
         self.http = HTTPClient(limiter: limiter, defaultHeaders: ["X-Finnhub-Token": apiKey])
     }
 
@@ -31,10 +35,13 @@ public struct FinnhubProvider: MarketDataProvider, PriceHistoryProvider {
     }
 
     public func search(_ query: String) async throws -> [SymbolMatch] {
-        let r = try await http.getJSON(try url("/search", ["q": query, "exchange": "US"]), as: SearchResponse.self)
+        var q = ["q": query]
+        if let searchExchange { q["exchange"] = searchExchange }
+        let r = try await http.getJSON(try url("/search", q), as: SearchResponse.self)
         return r.result
             .filter { $0.type == nil || $0.type == "Common Stock" || $0.type == "ADR" || $0.type?.isEmpty == true }
-            .map { SymbolMatch(ticker: $0.symbol, name: $0.description.capitalized, type: $0.type, exchange: "US") }
+            .map { SymbolMatch(ticker: $0.symbol, name: $0.description.capitalized, type: $0.type,
+                               exchange: $0.symbol.contains(".") && searchExchange == nil ? String($0.symbol.split(separator: ".").last ?? "") : "US") }
     }
 
     struct Profile2: Decodable {

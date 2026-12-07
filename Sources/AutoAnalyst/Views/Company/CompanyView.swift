@@ -81,6 +81,17 @@ struct CompanyView: View {
                     Label("Bull vs bear", systemImage: "person.2.wave.2")
                 }
                 .help("Two Claude analysts debate this company")
+                if !state.universe.contains(where: { $0.ticker == model.ticker }) {
+                    Button {
+                        guard let p = model.profile.value, let m = model.metrics.value else { return }
+                        state.addToUniverse(UniverseEntry(ticker: model.ticker, name: p.name, sector: p.sector, country: p.country,
+                                                          exchange: p.exchange, values: m))
+                    } label: {
+                        Label("Add to screening universe", systemImage: "plus.square.on.square")
+                    }
+                    .disabled(model.metrics.value == nil)
+                    .help("Include this company (e.g. a non-US listing) in thesis-profile screening")
+                }
                 Button {
                     state.addToComparison(model.ticker)
                 } label: {

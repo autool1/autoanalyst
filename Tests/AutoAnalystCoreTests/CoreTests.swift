@@ -1230,3 +1230,34 @@ final class ArchiveTests: XCTestCase {
         XCTAssertEqual(csv, "A,B\r\n\"x,y\",\"say \"\"hi\"\"\"\r\n")
     }
 }
+
+final class GlobalCoverageTests: XCTestCase {
+    func testStooqSymbols() {
+        XCTAssertEqual(StooqProvider.stooqSymbol("AAPL"), "aapl.us")
+        XCTAssertEqual(StooqProvider.stooqSymbol("BRK.B"), "brk-b.us")
+        XCTAssertEqual(StooqProvider.stooqSymbol("VOD.L"), "vod.uk")
+        XCTAssertEqual(StooqProvider.stooqSymbol("CDR.WA"), "cdr.pl")
+        XCTAssertEqual(StooqProvider.stooqSymbol("7203.T"), "7203.jp")
+    }
+
+    func testIFRSFallbackKeepsCurrencyAndSkipsAltman() {
+        func entry(_ end: String, _ val: Double, start: String? = nil) -> [String: Any] {
+            var d: [String: Any] = ["end": end, "val": val, "form": "20-F", "filed": "2025-03-01"]
+            if let start { d["start"] = start }
+            return d
+        }
+        let obj: [String: Any] = ["facts": ["ifrs-full": [
+            "Revenue": ["units": ["EUR": [entry("2024-12-31", 1_000, start: "2024-01-01")]]],
+            "ProfitLoss": ["units": ["EUR": [entry("2024-12-31", 100, start: "2024-01-01")]]],
+            "Assets": ["units": ["EUR": [entry("2024-12-31", 2_000)]]],
+            "Equity": ["units": ["EUR": [entry("2024-12-31", 800)]]],
+        ]]]
+        let years = XBRLFacts.annualFinancials(from: obj)
+        XCTAssertEqual(years.count, 1)
+        XCTAssertEqual(years[0].revenue, 1_000)
+        XCTAssertEqual(years[0].netIncome, 100)
+        XCTAssertEqual(years[0].equity, 800)
+        XCTAssertEqual(years[0].currency, "EUR")
+        XCTAssertNil(FundamentalsCalculator.derivedValues(years, marketCapUSD: 5_000)["altmanZ"])
+    }
+}

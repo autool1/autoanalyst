@@ -140,6 +140,9 @@ struct DataSourcesSettings: View {
             }
             Section {
                 Toggle("Use demo data even when keys are set", isOn: $state.forceDemo)
+                Toggle("Search all exchanges (not just US)", isOn: $state.globalSearch)
+                Text("International tickers use Finnhub suffixes, e.g. SAP.DE, VOD.L, 7203.T, CDR.WA. Prices come from Stooq where available; SEC filings exist only for companies that file with the SEC (incl. 20-F/40-F filers, whose IFRS numbers are shown in their own currency).")
+                    .font(.caption).foregroundStyle(.secondary)
                 Button("Run setup assistant again…") { state.showOnboarding = true }
             }
             DataFolderSection()

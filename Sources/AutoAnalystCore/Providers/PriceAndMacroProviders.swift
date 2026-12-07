@@ -37,8 +37,21 @@ public struct StooqProvider: PriceHistoryProvider {
 
     public init() {}
 
+    /// Finnhub-style exchange suffixes → Stooq market codes. Unknown or no suffix = US (where "." marks a share class).
+    static let suffixMap: [String: String] = ["L": "uk", "DE": "de", "F": "de", "T": "jp", "HK": "hk", "WA": "pl", "PA": "fr",
+                                              "BD": "hu", "MI": "it", "AS": "nl", "MC": "es"]
+
+    static func stooqSymbol(_ ticker: String) -> String {
+        let t = ticker.lowercased()
+        if let dot = t.lastIndex(of: ".") {
+            let suffix = String(t[t.index(after: dot)...]).uppercased()
+            if let market = suffixMap[suffix] { return String(t[..<dot]) + "." + market }
+        }
+        return t.replacingOccurrences(of: ".", with: "-") + ".us"
+    }
+
     public func history(_ ticker: String, from: Date, to: Date) async throws -> [PriceBar] {
-        let symbol = ticker.lowercased().replacingOccurrences(of: ".", with: "-") + ".us"
+        let symbol = Self.stooqSymbol(ticker)
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd"
         f.timeZone = TimeZone(identifier: "UTC")
