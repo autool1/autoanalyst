@@ -29,7 +29,19 @@ public struct NumberContext: Hashable, Sendable {
         case ..<80: where_ = "Above sector median"
         default: where_ = "Top quintile"
         }
-        return "\(where_) (\(Int(p.rounded()))th percentile of \(sectorCount) \(sector ?? "") companies)"
+        return "\(where_) (\(Self.ordinal(Int(p.rounded()))) percentile of \(sectorCount) \(sector ?? "") companies)"
+    }
+
+    static func ordinal(_ n: Int) -> String {
+        let suffix: String
+        switch (n % 10, n % 100) {
+        case (_, 11...13): suffix = "th"
+        case (1, _): suffix = "st"
+        case (2, _): suffix = "nd"
+        case (3, _): suffix = "rd"
+        default: suffix = "th"
+        }
+        return "\(n)\(suffix)"
     }
 }
 
@@ -90,6 +102,10 @@ public enum NumberStory {
         if let yoy = item.yoyPercent {
             lines.append("\(yoy >= 0 ? "Up" : "Down") \(String(format: "%.1f", abs(yoy)))% from the same period a year earlier.")
         }
+        // Restatement: the prior-year figure was revised after it was first reported.
+        if let original = item.priorAsFirstReported, let prior = item.prior {
+            lines.append("The prior-year figure was revised from \(FilingFormat.compact(original.value, unit: item.spec.unit)) to \(FilingFormat.compact(prior.value, unit: item.spec.unit)) after it was first reported.")
+        }
         guard h.count >= 3 else { return lines }
         let values = h.map(\.value)
         let ups = zip(values, values.dropFirst()).filter { $1 > $0 }.count
@@ -122,10 +138,6 @@ public enum NumberStory {
                     lines.append("Growth \(delta > 0 ? "accelerated" : "slowed") from \(String(format: "%.1f", prevYoY))% a year ago.")
                 }
             }
-        }
-        // Restatement check: was the prior-year figure revised in a later filing?
-        if let prior = item.prior, let restated = h.first(where: { $0.end == prior.end }), restated.value != prior.value {
-            lines.append("Note: the prior-year figure was revised in a later filing.")
         }
         return lines
     }

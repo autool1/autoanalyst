@@ -96,6 +96,8 @@ public struct FilingLineItem: Codable, Hashable, Sendable, Identifiable {
     public let history: [FactPoint]
     /// True when only a year-to-date figure was reported (common for 10-Q cash-flow lines).
     public var yearToDate = false
+    /// The prior-year figure as first reported, when it differs from the latest (restated) one.
+    public var priorAsFirstReported: FactPoint?
 
     public var displayLabel: String { spec.label + (yearToDate ? " (year to date)" : "") }
 
@@ -171,7 +173,11 @@ public extension XBRLFacts {
                 guard let d = p.endDate else { return false }
                 return abs(periodEndDate.timeIntervalSince(d) / 86_400 - 365) < 20
             }
-            return FilingLineItem(spec: spec, current: current, prior: prior, history: Array(history), yearToDate: yearToDate)
+            let firstReported = prior.flatMap { pr in
+                all.filter { $0.end == pr.end }.min { ($0.filed ?? "") < ($1.filed ?? "") }
+            }
+            return FilingLineItem(spec: spec, current: current, prior: prior, history: Array(history), yearToDate: yearToDate,
+                                  priorAsFirstReported: firstReported?.value == prior?.value ? nil : firstReported)
         }
 
         var items: [FilingLineItem] = []

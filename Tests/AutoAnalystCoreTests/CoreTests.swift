@@ -343,6 +343,8 @@ final class FilingReaderTests: XCTestCase {
         let rev = try XCTUnwrap(n.item("revenue"))
         XCTAssertEqual(rev.current.value, 110)
         XCTAssertEqual(rev.prior?.value, 92)                 // latest-filed (restated) comparable
+        XCTAssertEqual(rev.priorAsFirstReported?.value, 90)
+        XCTAssertTrue(NumberStory.describe(rev).contains { $0.contains("revised") })
         XCTAssertEqual(rev.yoyPercent ?? 0, (110.0 / 92 - 1) * 100, accuracy: 1e-9)
         XCTAssertEqual(rev.history.map(\.end), ["2025-06-30", "2026-03-31", "2026-06-30"])
         XCTAssertEqual(n.item("totalAssets")?.current.value, 500)
@@ -387,6 +389,11 @@ final class FilingReaderTests: XCTestCase {
                                              paragraphs: doc.paragraphs(matching: rev.spec.keywords))
         XCTAssertTrue(task.contains("Revenue"))
         XCTAssertTrue(task.contains("Passages from the filing"))
+    }
+
+    func testOrdinals() {
+        XCTAssertEqual([1, 2, 3, 4, 11, 12, 13, 21, 22, 23, 100].map(NumberContext.ordinal),
+                       ["1st", "2nd", "3rd", "4th", "11th", "12th", "13th", "21st", "22nd", "23rd", "100th"])
     }
 
     func testCompactFormatting() {
