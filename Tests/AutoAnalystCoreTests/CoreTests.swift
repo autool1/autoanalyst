@@ -918,3 +918,27 @@ final class DebateTests: XCTestCase {
         XCTAssertTrue(b.contains("## Metrics"))
     }
 }
+
+final class SimilarityTests: XCTestCase {
+    func testNearestNeighbourIsTheNearTwin() throws {
+        var universe: [UniverseEntry] = []
+        for i in 0..<40 {
+            let v: [String: Double] = [
+                "marketCap": Double(1_000 + i * 900), "revenueGrowthYoY": Double(i % 20), "revenueGrowth3Y": Double((i * 3) % 25),
+                "grossMargin": Double(20 + (i * 7) % 60), "operatingMargin": Double((i * 5) % 35), "netMargin": Double((i * 3) % 25),
+                "roe": Double((i * 11) % 40), "debtToEquity": Double(i % 7) / 3, "beta": 0.6 + Double(i % 9) / 10,
+            ]
+            universe.append(UniverseEntry(ticker: "T\(i)", name: "Co \(i)", sector: i % 2 == 0 ? "Tech" : "Retail", values: v))
+        }
+        var twinValues = universe[10].values
+        twinValues["grossMargin"]! += 1
+        twinValues["roe"]! += 0.5
+        universe.append(UniverseEntry(ticker: "TWIN", name: "Twin", sector: "Tech", values: twinValues))
+        let r = SimilarityFinder.find(target: universe[10], universe: universe)
+        XCTAssertEqual(r.first?.entry.ticker, "TWIN")
+        XCTAssertGreaterThan(r.first?.similarity ?? 0, 80)
+        XCTAssertFalse(r.contains { $0.entry.ticker == "T10" })
+        let sameSector = SimilarityFinder.find(target: universe[10], universe: universe, sameSector: true)
+        XCTAssertTrue(sameSector.allSatisfy { $0.entry.sector == "Tech" })
+    }
+}

@@ -43,7 +43,9 @@ struct CompanyView: View {
                     }
                 case .reader: FilingReaderView(company: model)
                 case .ownership: OwnershipSection(model: model)
-                case .peers: PeersSection(model: model)
+                case .peers:
+                    PeersSection(model: model)
+                    SimilarCompaniesCard(model: model)
                 }
             }
             .padding(20)
