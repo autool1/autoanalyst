@@ -134,6 +134,10 @@ struct PortfolioView: View {
                     model.save()
                 } label: { Label("Add watchlist", systemImage: "star") }
                     .help("Adds watchlist companies with 0 shares; set the sizes afterwards.")
+                Button {
+                    if let a = model.analytics { ArchiveActions.saveText(CSV.portfolio(a), suggestedName: model.portfolio.name, ext: "csv") }
+                } label: { Label("Export CSV", systemImage: "tablecells") }
+                    .disabled(model.analytics == nil)
             }
         }
         .task { await model.refresh(state) }

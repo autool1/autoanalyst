@@ -91,6 +91,13 @@ struct CompareView: View {
         .toolbar {
             ToolbarItem {
                 Button {
+                    ArchiveActions.saveText(CSV.comparison(loaded.map { ($0.ticker, $0.name, $0.values) }),
+                                            suggestedName: "Comparison " + state.compareTickers.joined(separator: "-"), ext: "csv")
+                } label: { Label("Export CSV", systemImage: "tablecells") }
+                    .disabled(loaded.isEmpty)
+            }
+            ToolbarItem {
+                Button {
                     let md = Report.comparison(loaded.map { ($0.ticker, $0.name, $0.values) })
                     ReportExporter.export(markdown: md, title: "Comparison", suggestedName: "Comparison " + state.compareTickers.joined(separator: "-"))
                 } label: {

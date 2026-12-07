@@ -88,6 +88,14 @@ struct ScreenerView: View {
                     state.profiles.append(p); selectedID = p.id
                 }
                 Button("Rename…") { if let i = index { newName = state.profiles[i].name; renaming = true } }
+                Button("Export profile…") { if let i = index { ArchiveActions.exportProfile(state.profiles[i]) } }
+                Button("Import profile…") { ArchiveActions.importArchive(state) }
+                Button("Export results as CSV…") {
+                    if let i = index {
+                        let p = state.profiles[i]
+                        ArchiveActions.saveText(CSV.screenResults(Screener.run(p, universe: state.universe), profile: p), suggestedName: p.name, ext: "csv")
+                    }
+                }
                 Divider()
                 Button("Add starter profiles") { state.profiles.append(contentsOf: ThesisProfile.starterProfiles) }
                 Button("Delete", role: .destructive) {

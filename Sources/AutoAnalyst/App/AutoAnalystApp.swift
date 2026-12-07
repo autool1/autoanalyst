@@ -35,6 +35,11 @@ struct AutoAnalystApp: App {
                     .keyboardShortcut("k", modifiers: .command)
                 Button("Ask AutoAnalyst") { state.selection = .ask }
                     .keyboardShortcut("j", modifiers: .command)
+                Divider()
+                Button("Export Research Archive…") { ArchiveActions.exportArchive(state) }
+                    .keyboardShortcut("e", modifiers: [.command, .shift])
+                Button("Import Research Archive or Profile…") { ArchiveActions.importArchive(state) }
+                    .keyboardShortcut("i", modifiers: [.command, .shift])
             }
         }
 
