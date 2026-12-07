@@ -111,6 +111,15 @@ struct ScreenerView: View {
         .padding(10)
     }
 
+    private static func describe(_ phase: OwnershipSync.Phase) -> String {
+        switch phase {
+        case .finding: return "13F: finding the latest SEC data set…"
+        case .downloading: return "13F: downloading the data set (~100 MB)…"
+        case .reading(let rows): return "13F: reading holdings (\(rows.formatted()) rows)…"
+        case .matching: return "13F: matching issuers to tickers…"
+        }
+    }
+
     private var syncBar: some View {
         HStack(spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
@@ -126,6 +135,11 @@ struct ScreenerView: View {
                         Text("EDGAR deep sync: \(p.0)/\(p.1) SEC data sets").font(.caption)
                     }
                     .frame(maxWidth: 320)
+                } else if let phase = state.ownershipPhase {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(Self.describe(phase)).font(.caption)
+                    }
                 } else if let err = state.syncError {
                     Text(err).font(.caption).foregroundStyle(.red)
                 } else if state.isDemo {
@@ -133,14 +147,24 @@ struct ScreenerView: View {
                 } else if state.universe.isEmpty {
                     Text("Sync to download metrics for the largest US companies (free tier: ~30 companies/min).")
                         .font(.caption).foregroundStyle(.secondary)
+                } else if let m = state.ownershipMessage {
+                    Text(m).font(.caption).foregroundStyle(.secondary)
                 } else if let m = state.edgarMessage {
                     Text(m).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer()
-            if state.isSyncing || state.isEdgarSyncing {
+            if state.isSyncing || state.isEdgarSyncing || state.isOwnershipSyncing {
                 Button("Stop") { state.stopUniverseSync() }
             } else if !state.isDemo {
+                Button {
+                    state.startOwnershipSync()
+                } label: {
+                    Label("Institutional ownership (13F)", systemImage: "person.3")
+                }
+                .disabled(state.universe.isEmpty)
+                .help(state.ownershipInfo.map { "Last run: holdings as of \($0.period), \($0.updated) companies. " } ?? ""
+                      + "Downloads the SEC's quarterly 13F data set (~100 MB) and estimates the share of each company held by institutions.")
                 Button {
                     state.startEdgarDeepSync()
                 } label: {
@@ -209,7 +233,7 @@ struct AddCriterionMenu: View {
                 Menu(group.rawValue) {
                     ForEach(ParameterRegistry.all.filter { $0.group == group }) { def in
                         if def.source.isScreenableNow {
-                            Button(def.source == .edgar ? "\(def.name) (SEC data)" : def.name) { add(def.id) }
+                            Button(def.source == .edgar || def.source == .thirteenF ? "\(def.name) (SEC data)" : def.name) { add(def.id) }
                                 .disabled(existing.contains(def.id))
                         } else {
                             Button("\(def.name) (\(Self.lockReason(def.source)))") {}.disabled(true)
@@ -227,6 +251,7 @@ struct AddCriterionMenu: View {
         switch s {
         case .premium: return "premium data"
         case .edgar: return "needs EDGAR deep sync"
+        case .thirteenF: return "needs 13F ownership sync"
         default: return ""
         }
     }

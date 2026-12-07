@@ -142,6 +142,11 @@ final class AppState {
     var edgarProgress: (Int, Int)?
     var edgarMessage: String?
     private var edgarTask: Task<Void, Never>?
+    var ownershipPhase: OwnershipSync.Phase?
+    var ownershipMessage: String?
+    var ownershipInfo: OwnershipSyncInfo?
+    private var ownershipTask: Task<Void, Never>?
+    var isOwnershipSyncing: Bool { ownershipTask != nil }
 
     // MARK: Navigation
     var selection: SidebarItem? = .search {
@@ -219,6 +224,7 @@ final class AppState {
         notes = await store.load([String: String].self, from: StoreFiles.notes) ?? [:]
         noteDates = await store.load([String: Date].self, from: "note-dates.json") ?? [:]
         customMetrics = await store.load([CustomMetric].self, from: "custom-metrics.json") ?? []
+        ownershipInfo = await store.load(OwnershipSyncInfo.self, from: StoreFiles.ownershipSync)
         let cache = responseCache
         Task.detached(priority: .background) { await cache.prune() }
         reloadUniverse()
@@ -339,6 +345,50 @@ final class AppState {
     func stopUniverseSync() {
         syncTask?.cancel()
         edgarTask?.cancel()
+        ownershipTask?.cancel()
+    }
+
+    /// Estimates institutional ownership for every universe company from the SEC's quarterly 13F data set
+    /// (a ~100 MB download, read once per quarter).
+    func startOwnershipSync() {
+        guard ownershipTask == nil, !universe.isEmpty else { return }
+        guard let edgar = filings as? EdgarProvider, edgar.isConfigured else {
+            ownershipMessage = "Institutional ownership needs live SEC data: add your contact e-mail in Settings."
+            return
+        }
+        let snapshot = universe, store = self.store, market = self.market
+        ownershipMessage = nil
+        ownershipPhase = .finding
+        ownershipTask = Task { [weak self] in
+            do {
+                // Shares outstanding: profiles saved by the universe sync, then Finnhub for the rest.
+                let profiles = await store.load([String: CompanyProfile].self, from: StoreFiles.profileCache) ?? [:]
+                var shares: [String: Double] = [:]
+                for (t, p) in profiles { if let m = p.sharesOutstandingMillions, m > 0 { shares[t] = m * 1_000_000 } }
+                for e in snapshot where shares[e.ticker] == nil {
+                    try Task.checkCancellation()
+                    if let m = try? await market.profile(e.ticker).sharesOutstandingMillions, m > 0 { shares[e.ticker] = m * 1_000_000 }
+                }
+                let listing = try await edgar.listedCompanies()
+                let (updated, info) = try await OwnershipSync(edgar: edgar).run(universe: snapshot, sharesOutstanding: shares,
+                                                                                listing: listing) { [weak self] phase in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isOwnershipSyncing else { return }
+                        self.ownershipPhase = phase
+                    }
+                }
+                try? await store.save(updated, to: StoreFiles.universe)
+                try? await store.save(info, to: StoreFiles.ownershipSync)
+                self?.universe = updated
+                self?.ownershipInfo = info
+                self?.ownershipMessage = "Institutional ownership for \(info.updated) of \(updated.count) companies, from \(info.filings) 13F reports (holdings as of \(info.period))."
+            } catch let e where e is CancellationError || Task.isCancelled {
+            } catch {
+                self?.ownershipMessage = error.localizedDescription
+            }
+            self?.ownershipTask = nil
+            self?.ownershipPhase = nil
+        }
     }
 
     var isEdgarSyncing: Bool { edgarTask != nil }

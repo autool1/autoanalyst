@@ -84,12 +84,14 @@ public enum ParameterSource: Sendable, Hashable {
     /// Computed from SEC XBRL financials: on the company page directly, and across the universe
     /// after an EDGAR deep sync.
     case edgar
-    /// Needs a paid data plan (e.g. consensus estimates, short interest, 13F aggregates).
+    /// Aggregated from every manager's 13F filing (SEC quarterly data set) by the ownership sync.
+    case thirteenF
+    /// Needs a paid data plan (e.g. consensus estimates, short interest).
     case premium
 
     public var isScreenableNow: Bool {
         switch self {
-        case .finnhub, .derived, .edgar: return true
+        case .finnhub, .derived, .edgar, .thirteenF: return true
         case .premium: return false
         }
     }
@@ -98,6 +100,7 @@ public enum ParameterSource: Sendable, Hashable {
         switch self {
         case .finnhub, .derived: return nil
         case .edgar: return "Calculated from SEC filings. Run \"EDGAR deep sync\" in Thesis Profiles to screen on it."
+        case .thirteenF: return "Estimated from all managers' 13F filings. Run \"Institutional ownership (13F)\" in Thesis Profiles to screen on it."
         case .premium: return "Needs a paid data plan (e.g. Finnhub premium or FMP). Not available on the free tier."
         }
     }
@@ -343,7 +346,8 @@ public enum ParameterRegistry {
 
         // Ownership
         case .institutionalOwnership:
-            return d("Institutional ownership", .ownership, .percent, 0...100, 0...100, nil, "", .premium)
+            return d("Institutional ownership", .ownership, .percent, 0...100, 0...100, nil,
+                     "Share of the company held by institutions filing 13F reports, as of the last quarter-end.", .thirteenF)
         case .insiderOwnership:
             return d("Insider ownership", .ownership, .percent, 0...100, 5...100, true, "", .premium)
         case .shortInterestPctFloat:

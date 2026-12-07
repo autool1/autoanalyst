@@ -500,7 +500,7 @@ final class ResearchAssistantTests: XCTestCase {
                 C(parameter: "peTTM", lower: 30, upper: 5, weight: 3, mustHave: true, sectorRelative: false, why: "cheap"),
                 C(parameter: "peTTM", lower: 1, upper: 2, weight: 3, mustHave: false, sectorRelative: false, why: "dup"),
                 C(parameter: "evToEBITDA", lower: 0, upper: 30, weight: 2, mustHave: false, sectorRelative: true, why: "cheap vs peers"),
-                C(parameter: "institutionalOwnership", lower: 0, upper: 50, weight: 2, mustHave: false, sectorRelative: false, why: "premium"),
+                C(parameter: "insiderOwnership", lower: 0, upper: 50, weight: 2, mustHave: false, sectorRelative: false, why: "premium"),
                 C(parameter: "notAParameter", lower: 0, upper: 1, weight: 2, mustHave: false, sectorRelative: false, why: "bogus"),
             ],
             sectors: ["Technology", "Made-up sector"], countries: ["US"], notScreenable: ["Great management"])
@@ -520,7 +520,7 @@ final class ResearchAssistantTests: XCTestCase {
     func testCatalogueExcludesPremiumAndAnalystData() {
         let catalogue = ProfileBuilder.catalogue()
         XCTAssertTrue(catalogue.contains("peTTM"))
-        XCTAssertFalse(catalogue.contains("institutionalOwnership"))
+        XCTAssertFalse(catalogue.contains("insiderOwnership"))
         XCTAssertFalse(catalogue.lowercased().contains("recommendation"))
     }
 
@@ -651,7 +651,9 @@ final class ResearchAgentTests: XCTestCase {
             for r in schema["required"] as? [String] ?? [] { XCTAssertNotNil(props[r], "\(t["name"]!) requires \(r)") }
         }
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: tools))
-        XCTAssertFalse(ResearchAgent.screenableIDs.contains("institutionalOwnership"))
+        // Paid-only data stays out; 13F institutional ownership is now screenable (estimated from SEC data).
+        XCTAssertFalse(ResearchAgent.screenableIDs.contains("insiderOwnership"))
+        XCTAssertTrue(ResearchAgent.screenableIDs.contains("institutionalOwnership"))
     }
 
     func testScreenToolFiltersAndSorts() async {
@@ -1586,5 +1588,107 @@ final class FactorExposureTests: XCTestCase {
         let m = FactorModel(universe: DemoProvider.universe())
         let e = m.exposures(DemoProvider.universe().prefix(5).map { FactorHolding(ticker: $0.ticker, weight: 1, values: $0.values) })
         XCTAssertEqual(Set(e.map(\.factor)), Set(Factor.allCases), "demo data should exercise every factor")
+    }
+}
+
+final class InstitutionalOwnershipTests: XCTestCase {
+    func testDataSetLinksAreAbsoluteAndNewestFirst() {
+        let html = """
+        <a href="/files/structureddata/data/form-13f-data-sets/01mar2026-31may2026_form13f.zip">Q</a>
+        <a href="/files/datastandardsinnovation/data/form-13f-data-sets/01jun2026-31aug2026_form13f.zip">Q</a>
+        <a href="/files/structureddata/data/form-13f-data-sets/01dec2025-28feb2026_form13f.zip">Q</a>
+        <a href="/files/other.pdf">x</a>
+        """
+        let links = ThirteenFDataSets.links(fromHTML: html)
+        XCTAssertEqual(links.map(\.lastPathComponent),
+                       ["01jun2026-31aug2026_form13f.zip", "01mar2026-31may2026_form13f.zip", "01dec2025-28feb2026_form13f.zip"])
+        XCTAssertEqual(links.first?.absoluteString,
+                       "https://www.sec.gov/files/datastandardsinnovation/data/form-13f-data-sets/01jun2026-31aug2026_form13f.zip")
+    }
+
+    func testAcceptedAccessionsUseMostCommonPeriodAndOriginalsOnly() {
+        let (acc, period) = OwnershipAggregator.acceptedAccessions([
+            ("a1", "13F-HR", "30-JUN-2026"), ("a2", "13F-HR", "30-JUN-2026"), ("a3", "13F-HR/A", "30-JUN-2026"),
+            ("a4", "13F-NT", "30-JUN-2026"), ("a5", "13F-HR", "31-MAR-2026"),
+        ])
+        XCTAssertEqual(period, "30-JUN-2026")
+        XCTAssertEqual(acc, ["a1", "a2"])
+    }
+
+    func testOwnershipDropsOutliersOptionsAndUnacceptedRowsAndVotesOnNames() throws {
+        var agg = OwnershipAggregator(accepted: ["f1", "f2", "f3", "f4"])
+        // ACME: three sane rows at ~$10/share, one filer typed dollars into the shares column.
+        agg.add(accession: "f1", issuer: "ACME CORP", cusip: "000001101", value: 1_000, shares: 100, amountType: "SH", putCall: "")
+        agg.add(accession: "f2", issuer: "ACME CORPORATION", cusip: "000001101", value: 2_100, shares: 200, amountType: "SH", putCall: "")
+        agg.add(accession: "f3", issuer: "ACMECORP", cusip: "000001101", value: 950, shares: 100, amountType: "SH", putCall: "")
+        agg.add(accession: "f4", issuer: "ACME CORP", cusip: "000001101", value: 1_000_000, shares: 1_000_000_000, amountType: "SH", putCall: "")
+        // Second share class of the same issuer counts too.
+        agg.add(accession: "f1", issuer: "ACME CORP", cusip: "000001202", value: 500, shares: 50, amountType: "SH", putCall: "")
+        // Ignored: options, bonds, a filing that isn't accepted.
+        agg.add(accession: "f1", issuer: "ACME CORP", cusip: "000001101", value: 5_000, shares: 500, amountType: "SH", putCall: "Call")
+        agg.add(accession: "f1", issuer: "ACME CORP", cusip: "000001AB1", value: 5_000, shares: 5_000, amountType: "PRN", putCall: "")
+        agg.add(accession: "zz", issuer: "ACME CORP", cusip: "000001101", value: 5_000, shares: 500, amountType: "SH", putCall: "")
+        // An issuer that matches nothing in the listing, and one held beyond its share count.
+        agg.add(accession: "f1", issuer: "UNKNOWN THING", cusip: "999999101", value: 100, shares: 10, amountType: "SH", putCall: "")
+        agg.add(accession: "f2", issuer: "BIG HOLDINGS INC", cusip: "555555101", value: 3_000, shares: 300, amountType: "SH", putCall: "")
+        XCTAssertEqual(agg.rowsRead, 10)
+
+        let listing = [ListedCompany(cik: 1, name: "Acme Corp", ticker: "ACME", exchange: "NYSE"),
+                       ListedCompany(cik: 2, name: "Big Holdings, Inc.", ticker: "BIG", exchange: "NYSE")]
+        let issuers = agg.tickers(listing: listing)
+        XCTAssertEqual(issuers["000001"], "ACME")       // "ACMECORP" alone wouldn't match; the vote does
+        XCTAssertNil(issuers["999999"])
+
+        let pct = agg.ownership(listing: listing, sharesOutstanding: ["ACME": 1_000, "BIG": 200])
+        XCTAssertEqual(try XCTUnwrap(pct["ACME"]), 45, accuracy: 1e-9)   // (100 + 200 + 100 + 50) / 1000
+        XCTAssertEqual(pct["BIG"], 100)                                   // capped
+        XCTAssertEqual(agg.ownership(listing: listing, sharesOutstanding: [:]), [:])
+    }
+
+    func testNameIndexHandlesStateSuffixesAbbreviationsSpacingAndTruncation() {
+        let index = NameIndex([
+            ListedCompany(cik: 1, name: "APPLIED MATERIALS INC /DE", ticker: "AMAT", exchange: "Nasdaq"),
+            ListedCompany(cik: 2, name: "WELLS FARGO & COMPANY/MN", ticker: "WFC", exchange: "NYSE"),
+            ListedCompany(cik: 3, name: "ExxonMobil Holdings Corp", ticker: "XOM", exchange: "NYSE"),
+            ListedCompany(cik: 4, name: "TAIWAN SEMICONDUCTOR MANUFACTURING CO LTD", ticker: "TSM", exchange: "NYSE"),
+            ListedCompany(cik: 5, name: "US BANCORP \\DE\\", ticker: "USB", exchange: "NYSE"),
+            ListedCompany(cik: 6, name: "Cisco Systems, Inc.", ticker: "CSCO", exchange: "Nasdaq"),
+            ListedCompany(cik: 7, name: "ACME WIDGETS INTERNATIONAL ONE INC", ticker: "AW1", exchange: "NYSE"),
+            ListedCompany(cik: 8, name: "ACME WIDGETS INTERNATIONAL TWO INC", ticker: "AW2", exchange: "NYSE"),
+        ])
+        XCTAssertEqual(index.ticker(for: "APPLIED MATLS INC"), "AMAT")
+        XCTAssertEqual(index.ticker(for: "WELLS FARGO CO NEW"), "WFC")
+        XCTAssertEqual(index.ticker(for: "EXXON MOBIL CORP"), "XOM")
+        XCTAssertEqual(index.ticker(for: "TAIWAN SEMICONDUCTOR MANUFAC"), "TSM")      // truncated
+        XCTAssertEqual(index.ticker(for: "US BANCORP DEL"), "USB")
+        XCTAssertEqual(index.ticker(for: "CISCO SYS INC"), "CSCO")
+        XCTAssertNil(index.ticker(for: "ACME WIDGETS INTERNATIONAL"))                  // ambiguous prefix
+        XCTAssertNil(index.ticker(for: "CISCO"))                                        // too short to treat as truncated
+    }
+
+    func testTSVReaderStreamsAcrossChunksAndHandlesCRLF() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("tsv-\(UUID().uuidString).tsv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        var text = "A\tB\tC\r\n"
+        for i in 0..<500 { text += "a\(i)\t\tc\(i)\r\n" }
+        text += "last\tb\tend"                                             // no trailing newline
+        try Data(text.utf8).write(to: url)
+        var rows: [[String]] = []
+        try TSVReader(url: url).forEachRow(columns: ["C", "B"], chunkSize: 37) { rows.append($0) }
+        XCTAssertEqual(rows.count, 501)
+        XCTAssertEqual(rows[0], ["c0", ""])
+        XCTAssertEqual(rows[499], ["c499", ""])
+        XCTAssertEqual(rows[500], ["end", "b"])
+        XCTAssertThrowsError(try TSVReader(url: url).forEachRow(columns: ["MISSING"]) { _ in })
+    }
+
+    func testOwnershipIsScreenableAndPresentInDemoData() {
+        let def = ParameterID.institutionalOwnership.definition
+        XCTAssertTrue(def.source.isScreenableNow)
+        XCTAssertNotNil(def.source.availabilityNote)
+        let values = DemoProvider.universe().compactMap { $0.values[ParameterID.institutionalOwnership.rawValue] }
+        XCTAssertEqual(values.count, DemoProvider.universe().count)
+        XCTAssertTrue(values.allSatisfy { (0...100).contains($0) })
+        XCTAssertTrue(KillCriteria.metricChoices.contains(ParameterID.institutionalOwnership.rawValue))
     }
 }
