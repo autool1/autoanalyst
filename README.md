@@ -77,8 +77,8 @@ Choose the model and effort in **Settings → Claude**. Opus 5.5 at *high* effor
 
 ## Free-data limitations, handled honestly
 
-- **Forward estimates** (projected growth, long-term growth), **insider ownership %** and **short interest** need paid data.
-- **Institutional ownership** is estimated from the SEC's quarterly 13F data set (Thesis Profiles → *Institutional ownership (13F)*, a ~100 MB download): the latest quarter's original 13F-HR reports, share positions only, with rows whose implied price is more than 3× off the median dropped as filing errors. Issuers are matched to tickers by name, so some companies (mostly foreign ADRs) get no value; amendments are ignored. Holdings are as of the last quarter-end. These parameters are visible but disabled in the screener, with an explanation.
+- **Forward estimates** (projected growth, long-term growth), **insider ownership %** and **short interest** need paid data. These parameters are visible but disabled in the screener, with an explanation.
+- **Institutional ownership** is estimated from the SEC's quarterly 13F data set (Thesis Profiles → *Institutional ownership (13F)*, a ~100 MB download): the latest quarter's original 13F-HR reports, share positions only, with rows whose implied price is more than 3× off the median dropped as filing errors. Issuers are matched to tickers by name, so some companies (mostly foreign ADRs) get no value; amendments are ignored. Holdings are as of the last quarter-end.
 - **Press releases** come from 8-K filings and their EX-99 exhibits.
 - **Major holders** come from 13D/13G filings, not 13F aggregation.
 - There are **no free option chains**, so options are a calculator: you enter the contract (and optionally its market price), volatility defaults to historical, and the rate comes from FRED.
