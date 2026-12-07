@@ -165,7 +165,9 @@ public enum PortfolioAnalyzer {
             mdd = dd * 100
             worstDay = (portfolioReturns.min() ?? 0) * 100
             if levels.count > 22 {
-                worstMonth = (21..<levels.count).map { levels[$0] / levels[$0 - 21] - 1 }.min().map { $0 * 100 }
+                // Typed in two steps: older compilers time out type-checking it as one expression.
+                let monthly: [Double] = (21..<levels.count).map { (i: Int) -> Double in levels[i] / levels[i - 21] - 1 }
+                worstMonth = monthly.min().map { $0 * 100 }
             }
             oneYear = (level - 1) * 100
         }
