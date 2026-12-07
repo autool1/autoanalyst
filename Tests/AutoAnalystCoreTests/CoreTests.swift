@@ -327,9 +327,14 @@ final class FilingReaderTests: XCTestCase {
             fact("2026-01-01", "2026-03-31", 100, "A3", "2026-05-01"),
         ]
         let assets: [[String: Any]] = [fact(nil, "2026-06-30", 500, "A2", "2026-08-01"), fact(nil, "2025-12-31", 450, "K1", "2026-02-01", form: "10-K")]
+        let cashFlow: [[String: Any]] = [   // year-to-date only, as most 10-Qs report cash flows
+            fact("2025-01-01", "2025-06-30", 40, "A1", "2025-08-01"),
+            fact("2026-01-01", "2026-06-30", 50, "A2", "2026-08-01"),
+        ]
         let obj: [String: Any] = ["facts": ["us-gaap": [
             "Revenues": ["units": ["USD": revenue]],
             "Assets": ["units": ["USD": assets]],
+            "NetCashProvidedByUsedInOperatingActivities": ["units": ["USD": cashFlow]],
         ]]]
         let filing = Filing(accessionNumber: "A2", form: "10-Q", filedAt: Date(), reportDate: "2026-06-30", description: nil,
                             items: nil, documentURL: nil, indexURL: nil)
@@ -341,6 +346,12 @@ final class FilingReaderTests: XCTestCase {
         XCTAssertEqual(rev.yoyPercent ?? 0, (110.0 / 92 - 1) * 100, accuracy: 1e-9)
         XCTAssertEqual(rev.history.map(\.end), ["2025-06-30", "2026-03-31", "2026-06-30"])
         XCTAssertEqual(n.item("totalAssets")?.current.value, 500)
+        let ocf = try XCTUnwrap(n.item("operatingCashFlow"))
+        XCTAssertTrue(ocf.yearToDate)
+        XCTAssertEqual(ocf.current.value, 50)
+        XCTAssertEqual(ocf.prior?.value, 40)
+        XCTAssertFalse(rev.yearToDate)
+        XCTAssertNil(n.ratio("operatingCashFlow", "revenue"))     // quarter vs YTD is not comparable
     }
 
     func testExhibitNamesFromIndex() {

@@ -190,7 +190,7 @@ private struct NumberRow: View {
             Button(action: toggle) {
                 HStack {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(.secondary)
-                    Text(item.spec.label)
+                    Text(item.displayLabel)
                     Spacer()
                     if let c = context, let p = c.sectorPercentile, c.sectorCount >= 5 {
                         Text("\(c.metric) \(c.format(c.companyValue)) · P\(Int(p.rounded()))")

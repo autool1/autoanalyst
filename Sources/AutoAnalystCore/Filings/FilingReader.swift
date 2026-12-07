@@ -94,6 +94,10 @@ public struct FilingLineItem: Codable, Hashable, Sendable, Identifiable {
     public let prior: FactPoint?
     /// Same-length periods over time, oldest first (up to 12).
     public let history: [FactPoint]
+    /// True when only a year-to-date figure was reported (common for 10-Q cash-flow lines).
+    public var yearToDate = false
+
+    public var displayLabel: String { spec.label + (yearToDate ? " (year to date)" : "") }
 
     public var yoyPercent: Double? {
         guard let p = prior?.value, p != 0 else { return nil }
@@ -112,8 +116,9 @@ public struct FilingNumbers: Codable, Hashable, Sendable {
     public func item(_ key: String) -> FilingLineItem? { items.first { $0.spec.key == key } }
 
     public func ratio(_ num: String, _ den: String) -> Double? {
-        guard let n = item(num)?.current.value, let d = item(den)?.current.value, d != 0 else { return nil }
-        return n / d * 100
+        // Never mix a quarter with a year-to-date figure.
+        guard let a = item(num), let b = item(den), a.yearToDate == b.yearToDate, b.current.value != 0 else { return nil }
+        return a.current.value / b.current.value * 100
     }
 }
 
@@ -146,32 +151,48 @@ public extension XBRLFacts {
         }
         guard let periodEnd, let periodEndDate = DateFormats.ymd.date(from: periodEnd) else { return nil }
 
-        func sameLength(_ p: FactPoint, _ isFlow: Bool) -> Bool {
-            isFlow ? (p.durationDays.map { targetDays.contains($0) } ?? false) : p.start == nil
+        func lineItem(_ spec: LineItemSpec, tag: String, window: ClosedRange<Double>?, yearToDate: Bool) -> FilingLineItem? {
+            let all = points(tag, unit: spec.unit).filter { p in
+                guard let window else { return p.start == nil }          // instant (balance sheet)
+                return p.durationDays.map { window.contains($0) } ?? false
+            }
+            let atEnd = all.filter { $0.end == periodEnd }
+            // Prefer the value as reported in this filing; otherwise the latest-filed one.
+            guard let current = atEnd.first(where: { $0.accession == accn })
+                ?? atEnd.max(by: { ($0.filed ?? "") < ($1.filed ?? "") }) else { return nil }
+            // Latest-filed value per period end.
+            var byEnd: [String: FactPoint] = [:]
+            for p in all {
+                if let existing = byEnd[p.end], (existing.filed ?? "") >= (p.filed ?? "") { continue }
+                byEnd[p.end] = p
+            }
+            let history = byEnd.values.filter { $0.end <= periodEnd }.sorted { $0.end < $1.end }.suffix(12)
+            let prior = byEnd.values.first { p in
+                guard let d = p.endDate else { return false }
+                return abs(periodEndDate.timeIntervalSince(d) / 86_400 - 365) < 20
+            }
+            return FilingLineItem(spec: spec, current: current, prior: prior, history: Array(history), yearToDate: yearToDate)
         }
 
         var items: [FilingLineItem] = []
         for spec in LineItemCatalog.items {
+            var found: FilingLineItem?
             for tag in spec.tags {
-                let all = points(tag, unit: spec.unit).filter { sameLength($0, spec.isFlow) }
-                let atEnd = all.filter { $0.end == periodEnd }
-                // Prefer the value as reported in this filing; otherwise the latest-filed one.
-                guard let current = atEnd.first(where: { $0.accession == accn })
-                    ?? atEnd.max(by: { ($0.filed ?? "") < ($1.filed ?? "") }) else { continue }
-                // Latest-filed value per period end.
-                var byEnd: [String: FactPoint] = [:]
-                for p in all {
-                    if let existing = byEnd[p.end], (existing.filed ?? "") >= (p.filed ?? "") { continue }
-                    byEnd[p.end] = p
-                }
-                let history = byEnd.values.filter { $0.end <= periodEnd }.sorted { $0.end < $1.end }.suffix(12)
-                let prior = byEnd.values.first { p in
-                    guard let d = p.endDate else { return false }
-                    return abs(periodEndDate.timeIntervalSince(d) / 86_400 - 365) < 20
-                }
-                items.append(FilingLineItem(spec: spec, current: current, prior: prior, history: Array(history)))
-                break
+                found = lineItem(spec, tag: tag, window: spec.isFlow ? targetDays : nil, yearToDate: false)
+                if found != nil { break }
             }
+            // 10-Q cash-flow statements are usually year-to-date only (6 or 9 months).
+            if found == nil, spec.isFlow, !annual {
+                for tag in spec.tags {
+                    let ytd = points(tag, unit: spec.unit)
+                        .filter { $0.end == periodEnd && $0.accession == accn }
+                        .compactMap(\.durationDays).filter { $0 > 120 && $0 < 300 }.max()
+                    guard let days = ytd else { continue }
+                    found = lineItem(spec, tag: tag, window: (days - 15)...(days + 15), yearToDate: true)
+                    if found != nil { break }
+                }
+            }
+            if let found { items.append(found) }
         }
         return FilingNumbers(periodEnd: periodEnd, periodLabel: annual ? "12 months" : "3 months", items: items)
     }

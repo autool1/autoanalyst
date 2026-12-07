@@ -211,7 +211,7 @@ public struct FilingAnalyst: Sendable {
         var lines = ["Structured figures from this filing's XBRL (period ending \(n.periodEnd), \(n.periodLabel)):"]
         for item in n.items {
             let yoy = item.yoyPercent.map { String(format: " (YoY %+.1f%%)", $0) } ?? ""
-            lines.append("- \(item.spec.label): \(FilingFormat.compact(item.current.value, unit: item.spec.unit))\(yoy)")
+            lines.append("- \(item.displayLabel): \(FilingFormat.compact(item.current.value, unit: item.spec.unit))\(yoy)")
         }
         return lines.joined(separator: "\n")
     }
@@ -230,7 +230,7 @@ public struct FilingAnalyst: Sendable {
     }
 
     public static func explainTask(item: FilingLineItem, context: NumberContext?, story: [String], paragraphs: [String]) -> String {
-        var t = "Explain this number from the filing: **\(item.spec.label)** = \(FilingFormat.compact(item.current.value, unit: item.spec.unit)) "
+        var t = "Explain this number from the filing: **\(item.displayLabel)** = \(FilingFormat.compact(item.current.value, unit: item.spec.unit)) "
         t += "for the period ending \(item.current.end)."
         if let p = item.prior { t += "\nSame period a year earlier: \(FilingFormat.compact(p.value, unit: item.spec.unit))." }
         t += "\nHistory (period end: value): " + item.history.map { "\($0.end): \(FilingFormat.compact($0.value, unit: item.spec.unit))" }.joined(separator: "; ")
