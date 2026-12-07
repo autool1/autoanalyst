@@ -1,0 +1,208 @@
+import AutoAnalystCore
+import Foundation
+import Observation
+
+/// State for the filing reader: one selected filing, its XBRL numbers with context, its text, and a
+/// Claude conversation about it.
+@MainActor
+@Observable
+final class FilingReaderModel {
+    let ticker: String
+    var selected: Filing?
+    var numbers: Loadable<FilingNumbers> = .idle
+    var document: Loadable<FilingDocument> = .idle
+    var contexts: [String: NumberContext] = [:]
+    var expandedItem: String?
+    var sectionKey: String?
+
+    // Summary
+    var summary: FilingSummary?
+    var summaryRunning = false
+    var summaryError: String?
+
+    // Conversation (explain / ask / follow-ups)
+    struct Entry: Identifiable, Hashable {
+        let id = UUID()
+        let role: String   // "user" | "assistant"
+        let text: String
+    }
+    var entries: [Entry] = []
+    var apiHistory: [AnthropicClient.Message] = []
+    var streamingText = ""
+    var thinkingText = ""
+    var asking = false
+    var askError: String?
+    var usage: String?
+
+    private var loadTask: Task<Void, Never>?
+    private var claudeTask: Task<Void, Never>?
+
+    init(ticker: String) { self.ticker = ticker }
+
+    static func isReadable(_ f: Filing) -> Bool {
+        let form = f.form.uppercased()
+        return form.hasPrefix("10-K") || form.hasPrefix("10-Q") || form.hasPrefix("20-F") || form.hasPrefix("8-K")
+            || form.hasPrefix("6-K") || form.hasPrefix("40-F")
+    }
+
+    static func defaultFiling(_ filings: [Filing]) -> Filing? {
+        filings.first { ["10-Q", "10-K", "20-F", "40-F"].contains($0.form.uppercased()) } ?? filings.first(where: isReadable)
+    }
+
+    func select(_ filing: Filing, state: AppState, sector: String?) {
+        guard filing != selected else { return }
+        selected = filing
+        numbers = .loading
+        document = .loading
+        contexts = [:]
+        expandedItem = nil
+        sectionKey = nil
+        summary = nil
+        summaryError = nil
+        resetConversation()
+
+        let provider = state.filings, t = ticker, universe = state.universe
+        loadTask?.cancel()
+        loadTask = Task {
+            async let n = Self.capture { try await provider.filingNumbers(t, filing: filing) }
+            async let d = Self.capture { try await provider.filingDocument(t, filing: filing) }
+            let numbersResult = await n
+            let documentResult = await d
+            guard !Task.isCancelled, self.selected == filing else { return }
+            switch numbersResult {
+            case .loaded(let value?):
+                numbers = .loaded(value)
+                contexts = FilingContextBuilder.contexts(numbers: value, universe: universe, sector: sector)
+            case .loaded(nil):
+                numbers = .failed(filing.form.uppercased().hasPrefix("10-")
+                                  ? "No XBRL figures were found for this filing."
+                                  : "\(filing.form) filings don't carry financial statements; read the text below.")
+            case .failed(let m): numbers = .failed(m)
+            default: break
+            }
+            document = documentResult
+            if let doc = documentResult.value {
+                sectionKey = doc.sections.first { ["7", "2", "EX-99.1"].contains($0.key) }?.key ?? doc.sections.first?.key
+            }
+        }
+    }
+
+    func resetConversation() {
+        claudeTask?.cancel()
+        entries = []
+        apiHistory = []
+        streamingText = ""
+        thinkingText = ""
+        asking = false
+        askError = nil
+    }
+
+    // MARK: Claude
+
+    func explain(_ item: FilingLineItem, state: AppState, company: String) {
+        guard let filing = selected else { return }
+        let analyst = state.filingAnalyst()
+        let (opening, stream) = analyst.explain(company: company, filing: filing, document: document.value,
+                                                numbers: numbers.value, item: item, context: contexts[item.spec.key])
+        startConversation(display: "Explain \(item.spec.label) (\(FilingFormat.compact(item.current.value, unit: item.spec.unit)))",
+                          opening: opening, stream: stream)
+    }
+
+    func ask(_ question: String, state: AppState, company: String) {
+        let q = question.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !q.isEmpty, let filing = selected else { return }
+        let analyst = state.filingAnalyst()
+        if apiHistory.isEmpty {
+            let section = document.value?.section(sectionKey ?? "")
+            let (opening, stream) = analyst.ask(company: company, filing: filing, document: document.value,
+                                                numbers: numbers.value, section: section, question: q)
+            startConversation(display: q, opening: opening, stream: stream)
+        } else {
+            let message = AnthropicClient.Message(role: "user", content: q)
+            let stream = analyst.followUp(history: apiHistory, question: q)
+            run(display: q, userMessage: message, stream: stream)
+        }
+    }
+
+    private func startConversation(display: String, opening: AnthropicClient.Message,
+                                    stream: AsyncThrowingStream<AnthropicClient.StreamEvent, Error>) {
+        resetConversation()
+        run(display: display, userMessage: opening, stream: stream)
+    }
+
+    private func run(display: String, userMessage: AnthropicClient.Message,
+                     stream: AsyncThrowingStream<AnthropicClient.StreamEvent, Error>) {
+        claudeTask?.cancel()
+        entries.append(Entry(role: "user", text: display))
+        asking = true
+        askError = nil
+        streamingText = ""
+        thinkingText = ""
+        claudeTask = Task {
+            do {
+                var final: AnthropicClient.ClaudeResponse?
+                for try await event in stream {
+                    switch event {
+                    case .thinking(let t): thinkingText += t
+                    case .text(let t): streamingText += t
+                    case .done(let r): final = r
+                    }
+                }
+                guard let r = final else { throw AnthropicClient.ClaudeError.api("Stream ended without a final message.") }
+                if r.stopReason == "refusal" { throw AnthropicClient.ClaudeError.refused(nil) }
+                entries.append(Entry(role: "assistant", text: r.text))
+                apiHistory.append(userMessage)
+                apiHistory.append(AnthropicClient.Message(turn: ChatTurn(role: "assistant", displayText: r.text, contentJSON: r.contentJSON)))
+                usage = "\(r.model) · \(r.inputTokens) in / \(r.outputTokens) out" + (r.usedFallback ? " · fallback model" : "")
+                if r.stopReason == "max_tokens" { askError = "The answer was cut off at the length limit." }
+            } catch is CancellationError {
+            } catch {
+                askError = error.localizedDescription
+                // Drop the unanswered question so the next one starts cleanly.
+                if entries.last?.role == "user" { entries.removeLast() }
+            }
+            streamingText = ""
+            asking = false
+        }
+    }
+
+    func cancelClaude() {
+        claudeTask?.cancel()
+        asking = false
+        summaryRunning = false
+    }
+
+    func summarize(state: AppState, company: String) {
+        guard let filing = selected, let doc = document.value else { return }
+        let stream = state.filingAnalyst().summarize(company: company, filing: filing, document: doc, numbers: numbers.value)
+        summaryRunning = true
+        summaryError = nil
+        claudeTask?.cancel()
+        claudeTask = Task {
+            do {
+                var final: AnthropicClient.ClaudeResponse?
+                for try await event in stream {
+                    switch event {
+                    case .thinking(let t): thinkingText += t
+                    case .text: break
+                    case .done(let r): final = r
+                    }
+                }
+                guard let r = final else { throw AnthropicClient.ClaudeError.api("Stream ended without a final message.") }
+                if r.stopReason == "refusal" { throw AnthropicClient.ClaudeError.refused(nil) }
+                if r.stopReason == "max_tokens" { throw AnthropicClient.ClaudeError.truncated }
+                if selected == filing { summary = try FilingAnalyst.parseSummary(r.text) }
+                usage = "\(r.model) · \(r.inputTokens) in / \(r.outputTokens) out" + (r.usedFallback ? " · fallback model" : "")
+            } catch is CancellationError {
+            } catch {
+                summaryError = error.localizedDescription
+            }
+            thinkingText = ""
+            summaryRunning = false
+        }
+    }
+
+    nonisolated static func capture<T>(_ work: @escaping @Sendable () async throws -> T) async -> Loadable<T> {
+        do { return .loaded(try await work()) } catch { return .failed(error.localizedDescription) }
+    }
+}

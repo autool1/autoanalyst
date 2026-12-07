@@ -1,0 +1,352 @@
+import AutoAnalystCore
+import Charts
+import SwiftUI
+
+/// Reads a 10-K / 10-Q / 8-K: the reported numbers with their history and sector context, the
+/// document text by section, and Claude explanations, Q&A and a summary.
+struct FilingReaderView: View {
+    @Environment(AppState.self) private var state
+    let company: CompanyViewModel
+    @State private var question = ""
+
+    private var reader: FilingReaderModel { company.reader }
+
+    private var companyName: String { company.profile.value?.name ?? company.ticker }
+    private var sector: String? {
+        state.universe.first { $0.ticker == company.ticker }?.sector ?? company.profile.value?.sector
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            LoadingOrError(state: company.filings) { filings in
+                let readable = filings.filter(FilingReaderModel.isReadable)
+                if readable.isEmpty {
+                    Text("No 10-K, 10-Q or 8-K filings found.").foregroundStyle(.secondary)
+                } else {
+                    picker(readable)
+                    if reader.selected != nil {
+                        claudePanel
+                        numbersCard
+                        documentCard
+                    }
+                }
+            }
+        }
+        .onAppear { selectDefault() }
+        .onChange(of: company.filings.value?.count) { _, _ in selectDefault() }
+    }
+
+    private func selectDefault() {
+        guard reader.selected == nil, let filings = company.filings.value,
+              let f = FilingReaderModel.defaultFiling(filings) else { return }
+        reader.select(f, state: state, sector: sector)
+    }
+
+    // MARK: Picker
+
+    private func picker(_ filings: [Filing]) -> some View {
+        HStack {
+            Picker("Filing", selection: Binding(
+                get: { reader.selected },
+                set: { if let f = $0 { reader.select(f, state: state, sector: sector) } })) {
+                ForEach(filings.prefix(60)) { f in
+                    Text("\(f.form) · \(Fmt.date(f.filedAt))\(f.reportDate.map { " · period \($0)" } ?? "")")
+                        .tag(Filing?.some(f))
+                }
+            }
+            .frame(maxWidth: 420)
+            Spacer()
+            if let url = reader.selected?.documentURL { Link("Open on SEC.gov", destination: url).font(.callout) }
+        }
+    }
+
+    // MARK: Claude panel (summary + conversation)
+
+    private var claudePanel: some View {
+        SectionCard(title: "Claude on this filing",
+                    subtitle: "Explanations use the filing's own text and figures. Research only — not investment advice.") {
+            if !state.hasAnthropicKey {
+                Label("Add an Anthropic API key in Settings to use explanations and summaries.", systemImage: "key")
+                    .foregroundStyle(.secondary)
+            } else {
+                HStack {
+                    Button {
+                        reader.summarize(state: state, company: companyName)
+                    } label: {
+                        Label(reader.summary == nil ? "Summarise filing" : "Summarise again", systemImage: "text.badge.star")
+                    }
+                    .disabled(reader.document.value == nil || reader.summaryRunning || reader.asking)
+                    if reader.summaryRunning || reader.asking {
+                        ProgressView().controlSize(.small)
+                        Button("Stop") { reader.cancelClaude() }
+                    }
+                    Spacer()
+                    if let usage = reader.usage { Text(usage).font(.caption2).foregroundStyle(.tertiary) }
+                }
+                if let e = reader.summaryError { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                if reader.summaryRunning, !reader.thinkingText.isEmpty {
+                    Text(reader.thinkingText.suffix(400)).font(.caption).foregroundStyle(.secondary).lineLimit(4)
+                }
+                if let s = reader.summary { SummaryView(summary: s) }
+
+                if !reader.entries.isEmpty || reader.asking {
+                    Divider()
+                    conversation
+                }
+                HStack {
+                    TextField(reader.entries.isEmpty ? "Ask about this filing or the selected section…" : "Follow-up question…",
+                              text: $question, axis: .vertical)
+                        .textFieldStyle(.roundedBorder)
+                        .lineLimit(1...4)
+                        .onSubmit(send)
+                    Button("Ask", action: send)
+                        .disabled(question.trimmingCharacters(in: .whitespaces).isEmpty || reader.asking || reader.document.value == nil)
+                    if !reader.entries.isEmpty {
+                        Button("New conversation") { reader.resetConversation() }
+                    }
+                }
+            }
+        }
+    }
+
+    private func send() {
+        guard !reader.asking else { return }
+        reader.ask(question, state: state, company: companyName)
+        question = ""
+    }
+
+    private var conversation: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            ForEach(reader.entries) { e in
+                if e.role == "user" {
+                    Text(e.text).font(.callout.weight(.semibold))
+                } else {
+                    MarkdownText(e.text)
+                }
+            }
+            if reader.asking {
+                if reader.streamingText.isEmpty {
+                    Text(reader.thinkingText.isEmpty ? "Reading the filing…" : String(reader.thinkingText.suffix(500)))
+                        .font(.caption).foregroundStyle(.secondary).lineLimit(6)
+                } else {
+                    MarkdownText(reader.streamingText)
+                }
+            }
+            if let e = reader.askError { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+        }
+        .textSelection(.enabled)
+    }
+
+    // MARK: Numbers
+
+    private var numbersCard: some View {
+        SectionCard(title: "The numbers",
+                    subtitle: "From the filing's XBRL data. Click a line for its history, sector context and an explanation.") {
+            LoadingOrError(state: reader.numbers) { n in
+                Text("Period ending \(n.periodEnd) · \(n.periodLabel)").font(.caption).foregroundStyle(.secondary)
+                ForEach(n.items) { item in
+                    NumberRow(item: item, context: reader.contexts[item.spec.key],
+                              expanded: reader.expandedItem == item.spec.key,
+                              canExplain: state.hasAnthropicKey && !reader.asking,
+                              toggle: { reader.expandedItem = reader.expandedItem == item.spec.key ? nil : item.spec.key },
+                              explain: { reader.explain(item, state: state, company: companyName) })
+                    Divider()
+                }
+            }
+        }
+    }
+
+    // MARK: Document
+
+    private var documentCard: some View {
+        SectionCard(title: "Read the filing", subtitle: "Sections are detected automatically; open on SEC.gov for exact layout and tables.") {
+            LoadingOrError(state: reader.document) { doc in
+                Picker("Section", selection: Binding(get: { reader.sectionKey ?? "" }, set: { reader.sectionKey = $0 })) {
+                    ForEach(doc.sections) { s in Text(s.title).tag(s.key) }
+                }
+                .frame(maxWidth: 420)
+                if let s = doc.section(reader.sectionKey ?? "") {
+                    SectionTextView(section: s)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Pieces
+
+private struct NumberRow: View {
+    let item: FilingLineItem
+    let context: NumberContext?
+    let expanded: Bool
+    let canExplain: Bool
+    let toggle: () -> Void
+    let explain: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button(action: toggle) {
+                HStack {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right").font(.caption).foregroundStyle(.secondary)
+                    Text(item.spec.label)
+                    Spacer()
+                    if let c = context, let p = c.sectorPercentile, c.sectorCount >= 5 {
+                        Text("\(c.metric) \(c.format(c.companyValue)) · P\(Int(p.rounded()))")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                    Text(FilingFormat.compact(item.current.value, unit: item.spec.unit)).monospacedDigit().frame(width: 110, alignment: .trailing)
+                    Text(Fmt.percent(item.yoyPercent)).monospacedDigit().foregroundStyle(Fmt.change(item.yoyPercent))
+                        .frame(width: 80, alignment: .trailing)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            if expanded {
+                HStack(alignment: .top, spacing: 16) {
+                    HistoryChart(item: item).frame(width: 320, height: 140)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("The story").font(.caption.weight(.semibold))
+                        ForEach(NumberStory.describe(item), id: \.self) { Text("• " + $0).font(.callout) }
+                        if let c = context {
+                            Text("Industry context").font(.caption.weight(.semibold)).padding(.top, 4)
+                            Text("\(c.metric): \(c.format(c.companyValue)) vs sector median \(c.format(c.sectorMedian))")
+                                .font(.callout)
+                            if let v = c.verdict { Text(v).font(.callout) }
+                            else { Text("Sync the screener universe for sector comparisons.").font(.caption).foregroundStyle(.secondary) }
+                            if let n = c.note { Text(n).font(.caption).foregroundStyle(.secondary) }
+                        }
+                        Button {
+                            explain()
+                        } label: {
+                            Label("Explain with Claude", systemImage: "sparkles")
+                        }
+                        .disabled(!canExplain)
+                        .padding(.top, 4)
+                    }
+                }
+                .padding(.leading, 20)
+            }
+        }
+        .padding(.vertical, 2)
+    }
+}
+
+private struct HistoryChart: View {
+    let item: FilingLineItem
+
+    var body: some View {
+        Chart(item.history) { p in
+            BarMark(x: .value("Period", p.end), y: .value(item.spec.label, p.value))
+                .foregroundStyle(p.end == item.current.end ? Color.accentColor : Color.secondary.opacity(0.5))
+        }
+        .chartXAxis {
+            AxisMarks { value in
+                AxisValueLabel { if let s = value.as(String.self) { Text(String(s.prefix(7))).font(.caption2) } }
+            }
+        }
+        .chartYAxis {
+            AxisMarks { value in
+                AxisGridLine()
+                AxisValueLabel { if let v = value.as(Double.self) { Text(FilingFormat.compact(v, unit: item.spec.unit)).font(.caption2) } }
+            }
+        }
+    }
+}
+
+private struct SectionTextView: View {
+    let section: FilingSection
+    @State private var showAll = false
+    private let preview = 12_000
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(showAll || section.text.count <= preview ? section.text : String(section.text.prefix(preview)) + "…")
+                .font(.system(.callout, design: .serif))
+                .textSelection(.enabled)
+                .frame(maxWidth: 820, alignment: .leading)
+            if section.text.count > preview {
+                Button(showAll ? "Show less" : "Show full section (\(section.text.count / 1_000)k characters)") { showAll.toggle() }
+            }
+        }
+        .id(section.key)
+    }
+}
+
+private struct SummaryView: View {
+    let summary: FilingSummary
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Text(summary.headline).font(.title3.weight(.semibold))
+            bullets("What happened", summary.whatHappened)
+            if !summary.keyNumbers.isEmpty {
+                Text("Key numbers").font(.caption.weight(.semibold))
+                ForEach(summary.keyNumbers, id: \.self) { k in
+                    HStack(alignment: .firstTextBaseline) {
+                        Text(k.label).frame(width: 180, alignment: .leading)
+                        Text(k.value).monospacedDigit().frame(width: 110, alignment: .trailing)
+                        Text(k.comment).foregroundStyle(.secondary)
+                    }
+                    .font(.callout)
+                }
+            }
+            labelled("Guidance & outlook", summary.guidanceAndOutlook)
+            labelled("Management tone", summary.managementTone)
+            bullets("New or changed risks", summary.newOrChangedRisks)
+            bullets("Red flags", summary.redFlags)
+            bullets("Questions to investigate", summary.questionsToInvestigate)
+        }
+        .textSelection(.enabled)
+        .padding(12)
+        .background(Color.accentColor.opacity(0.06), in: RoundedRectangle(cornerRadius: 8))
+    }
+
+    @ViewBuilder private func bullets(_ title: String, _ items: [String]) -> some View {
+        if !items.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.caption.weight(.semibold))
+                ForEach(items, id: \.self) { Text("• " + $0).font(.callout) }
+            }
+        }
+    }
+
+    @ViewBuilder private func labelled(_ title: String, _ text: String) -> some View {
+        if !text.isEmpty {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(title).font(.caption.weight(.semibold))
+                Text(text).font(.callout)
+            }
+        }
+    }
+}
+
+/// Renders Claude's markdown paragraph by paragraph (inline styles via AttributedString).
+struct MarkdownText: View {
+    let text: String
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            ForEach(Array(text.components(separatedBy: "\n").enumerated()), id: \.offset) { _, line in
+                let trimmed = line.trimmingCharacters(in: .whitespaces)
+                if trimmed.isEmpty {
+                    EmptyView()
+                } else if trimmed.hasPrefix("#") {
+                    Text(inline(String(trimmed.drop { $0 == "#" }).trimmingCharacters(in: .whitespaces))).font(.headline)
+                } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
+                    Text(inline("• " + trimmed.dropFirst(2)))
+                } else if trimmed.hasPrefix("> ") {
+                    Text(inline(String(trimmed.dropFirst(2)))).italic().foregroundStyle(.secondary)
+                } else {
+                    Text(inline(trimmed))
+                }
+            }
+        }
+        .font(.callout)
+    }
+
+    private func inline(_ s: String) -> AttributedString {
+        (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}

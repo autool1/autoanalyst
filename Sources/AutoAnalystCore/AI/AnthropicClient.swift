@@ -54,7 +54,7 @@ public struct AnthropicClient: Sendable {
 
         public var errorDescription: String? {
             switch self {
-            case .missingKey: return "Add your Anthropic API key in Settings to use the Hypothesis Creator."
+            case .missingKey: return "Add your Anthropic API key in Settings to use the Claude features (Hypothesis Creator, filing explanations)."
             case .api(let m): return "Claude API error: \(m)"
             case .refused(let m): return "Claude declined this request\(m.map { ": \($0)" } ?? ".")"
             case .truncated: return "The response hit the output limit before finishing. Try a shorter thesis or ask again."

@@ -9,7 +9,7 @@ struct CompanyView: View {
 
     enum Tab: String, CaseIterable, Identifiable {
         case overview = "Overview", financials = "Financials", analysts = "Analysts", news = "News"
-        case filings = "Filings & Releases", ownership = "Ownership", peers = "Peers"
+        case filings = "Filings & Releases", reader = "Filing reader", ownership = "Ownership", peers = "Peers"
         var id: String { rawValue }
     }
 
@@ -33,7 +33,12 @@ struct CompanyView: View {
                 case .financials: FinancialsSection(model: model)
                 case .analysts: AnalystSection(model: model)
                 case .news: NewsSection(model: model)
-                case .filings: FilingsSection(model: model)
+                case .filings:
+                    FilingsSection(model: model) { filing in
+                        model.reader.select(filing, state: state, sector: model.profile.value?.sector)
+                        tab = .reader
+                    }
+                case .reader: FilingReaderView(company: model)
                 case .ownership: OwnershipSection(model: model)
                 case .peers: PeersSection(model: model)
                 }

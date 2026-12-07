@@ -119,6 +119,10 @@ final class AppState {
         HypothesisEngine(client: AnthropicClient(apiKey: secrets.get(.anthropic) ?? "", model: claudeModel, effort: claudeEffort))
     }
 
+    func filingAnalyst() -> FilingAnalyst {
+        FilingAnalyst(client: AnthropicClient(apiKey: secrets.get(.anthropic) ?? "", model: claudeModel, effort: claudeEffort))
+    }
+
     var hasAnthropicKey: Bool { !(secrets.get(.anthropic) ?? "").isEmpty }
 
     // MARK: Persistence

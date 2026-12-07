@@ -188,6 +188,8 @@ final class ClaudeTests: XCTestCase {
         }
         check(Projection.jsonSchema, path: "$")
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: Projection.jsonSchema))
+        check(FilingSummary.jsonSchema, path: "summary")
+        XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: FilingSummary.jsonSchema))
     }
 
     func testStreamAccumulatorRebuildsBlocks() throws {
@@ -267,5 +269,116 @@ final class ClaudeTests: XCTestCase {
         input.includeAnalystConsensus = true
         prompt = HypothesisEngine.userPrompt(input: input, context: ctx)
         XCTAssertTrue(prompt.contains("77.00"))
+    }
+}
+
+final class FilingReaderTests: XCTestCase {
+    func testHTMLTextExtraction() {
+        let html = """
+        <html><head><style>p{}</style></head><body><ix:header><ix:hidden>junk</ix:hidden></ix:header>
+        <p>Revenue&nbsp;grew &amp; margins&#8217; rose</p><div style="display:none">hidden</div>
+        <table><tr><td>A</td><td>1</td></tr></table><script>var x=1;</script></body></html>
+        """
+        let text = HTMLText.extract(html)
+        XCTAssertTrue(text.contains("Revenue grew & margins’ rose"), text)
+        XCTAssertFalse(text.contains("junk"))
+        XCTAssertFalse(text.contains("hidden"))
+        XCTAssertFalse(text.contains("var x"))
+        XCTAssertTrue(text.contains("A"))
+    }
+
+    func testSectionSplitKeepsLongestOccurrence() {
+        let filler = String(repeating: "Revenue increased due to strong demand in our core markets. ", count: 20)
+        let text = """
+        Table of Contents
+        Item 1. Business
+        Item 1A. Risk Factors
+        Item 7. Management's Discussion and Analysis
+        Item 1. Business
+        \(filler)
+        Item 1A. Risk Factors
+        \(filler)\(filler)
+        Item 7. Management's Discussion and Analysis of Financial Condition
+        \(filler)
+        Item 8. Financial Statements
+        short
+        """
+        let sections = FilingSections.split(text, form: "10-K")
+        XCTAssertEqual(sections.map(\.key), ["1", "1A", "7"])
+        XCTAssertTrue(sections[1].text.hasPrefix("Revenue increased"))
+        let doc = FilingDocument(sections: sections, sourceURLs: [])
+        XCTAssertFalse(doc.paragraphs(matching: ["revenue"]).isEmpty)
+    }
+
+    func testFilingNumbersMatchesAccessionAndPriorYear() throws {
+        func fact(_ start: String?, _ end: String, _ v: Double, _ accn: String, _ filed: String, form: String = "10-Q") -> [String: Any] {
+            var d: [String: Any] = ["end": end, "val": v, "accn": accn, "filed": filed, "form": form]
+            if let start { d["start"] = start }
+            return d
+        }
+        let revenue: [[String: Any]] = [
+            fact("2025-04-01", "2025-06-30", 90, "A1", "2025-08-01"),
+            fact("2025-01-01", "2025-06-30", 170, "A1", "2025-08-01"),          // 6-month YTD: ignored
+            fact("2025-04-01", "2025-06-30", 92, "A2", "2026-08-01"),           // restated in next year's 10-Q
+            fact("2026-04-01", "2026-06-30", 110, "A2", "2026-08-01"),
+            fact("2026-01-01", "2026-03-31", 100, "A3", "2026-05-01"),
+        ]
+        let assets: [[String: Any]] = [fact(nil, "2026-06-30", 500, "A2", "2026-08-01"), fact(nil, "2025-12-31", 450, "K1", "2026-02-01", form: "10-K")]
+        let obj: [String: Any] = ["facts": ["us-gaap": [
+            "Revenues": ["units": ["USD": revenue]],
+            "Assets": ["units": ["USD": assets]],
+        ]]]
+        let filing = Filing(accessionNumber: "A2", form: "10-Q", filedAt: Date(), reportDate: "2026-06-30", description: nil,
+                            items: nil, documentURL: nil, indexURL: nil)
+        let n = try XCTUnwrap(XBRLFacts.filingNumbers(from: obj, filing: filing))
+        XCTAssertEqual(n.periodEnd, "2026-06-30")
+        let rev = try XCTUnwrap(n.item("revenue"))
+        XCTAssertEqual(rev.current.value, 110)
+        XCTAssertEqual(rev.prior?.value, 92)                 // latest-filed (restated) comparable
+        XCTAssertEqual(rev.yoyPercent ?? 0, (110.0 / 92 - 1) * 100, accuracy: 1e-9)
+        XCTAssertEqual(rev.history.map(\.end), ["2025-06-30", "2026-03-31", "2026-06-30"])
+        XCTAssertEqual(n.item("totalAssets")?.current.value, 500)
+    }
+
+    func testExhibitNamesFromIndex() {
+        let obj: [String: Any] = ["directory": ["item": [
+            ["name": "aapl-20260130.htm"], ["name": "a8-kex991q1fy26.htm"], ["name": "ex99-2.htm"], ["name": "R1.htm"],
+            ["name": "ex99_1.jpg"],
+        ]]]
+        XCTAssertEqual(EdgarProvider.exhibitNames(fromIndex: obj), ["a8-kex991q1fy26.htm", "ex99-2.htm"])
+    }
+
+    func testDemoFilingReaderAndContext() async throws {
+        let demo = DemoProvider()
+        let ticker = DemoProvider.universe()[0].ticker
+        let filings = try await demo.filings(ticker, limit: 20)
+        let q = try XCTUnwrap(filings.first { $0.form == "10-Q" })
+        let n = try XCTUnwrap(try await demo.filingNumbers(ticker, filing: q))
+        XCTAssertEqual(n.periodLabel, "3 months")
+        let rev = try XCTUnwrap(n.item("revenue"))
+        XCTAssertNotNil(rev.prior)
+        XCTAssertFalse(NumberStory.describe(rev).isEmpty)
+
+        let universe = DemoProvider.universe()
+        let sector = universe[0].sector
+        let ctx = FilingContextBuilder.contexts(numbers: n, universe: universe, sector: sector)
+        let gm = try XCTUnwrap(ctx["grossProfit"])
+        XCTAssertEqual(gm.parameter, .grossMargin)
+        XCTAssertNotNil(gm.sectorMedian)
+        XCTAssertNotNil(gm.note)                               // quarter vs TTM caveat
+
+        let doc = try await demo.filingDocument(ticker, filing: q)
+        XCTAssertEqual(doc.sections.first?.key, "2")
+        let task = FilingAnalyst.explainTask(item: rev, context: ctx["revenue"], story: NumberStory.describe(rev),
+                                             paragraphs: doc.paragraphs(matching: rev.spec.keywords))
+        XCTAssertTrue(task.contains("Revenue"))
+        XCTAssertTrue(task.contains("Passages from the filing"))
+    }
+
+    func testCompactFormatting() {
+        XCTAssertEqual(FilingFormat.compact(1_234_000_000, unit: "USD"), "$1.23B")
+        XCTAssertEqual(FilingFormat.compact(-5_600_000, unit: "USD"), "-$5.60M")
+        XCTAssertEqual(FilingFormat.compact(1.5, unit: "USD/shares"), "$1.50")
+        XCTAssertEqual(FilingFormat.compact(2_500_000_000, unit: "shares"), "2.50B shares")
     }
 }

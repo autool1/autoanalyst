@@ -102,12 +102,78 @@ public struct EdgarProvider: FilingsProvider {
             URL(string: "https://data.sec.gov/api/xbrl/companyfacts/CIK\(Self.paddedCIK(cik)).json")!)
         return XBRLFacts.annualFinancials(from: obj)
     }
+
+    // MARK: Filing reader
+
+    private func companyFacts(cik: Int) async throws -> Any {
+        if let data = await cache.facts(cik), let obj = try? JSONSerialization.jsonObject(with: data) { return obj }
+        let data = try await http.get(URL(string: "https://data.sec.gov/api/xbrl/companyfacts/CIK\(Self.paddedCIK(cik)).json")!)
+        await cache.storeFacts(data, cik: cik)
+        do { return try JSONSerialization.jsonObject(with: data) } catch { throw ProviderError.decoding("companyfacts") }
+    }
+
+    public func filingNumbers(_ ticker: String, filing: Filing) async throws -> FilingNumbers? {
+        try checkConfigured()
+        let cik = try await cik(for: ticker)
+        return XBRLFacts.filingNumbers(from: try await companyFacts(cik: cik), filing: filing)
+    }
+
+    public func filingDocument(_ ticker: String, filing: Filing) async throws -> FilingDocument {
+        try checkConfigured()
+        var sections: [FilingSection] = []
+        var urls: [URL] = []
+        if let doc = filing.documentURL {
+            let text = HTMLText.extract(Self.decode(try await http.get(doc)))
+            urls.append(doc)
+            sections = filing.form.uppercased().hasPrefix("10-")
+                ? FilingSections.split(text, form: filing.form)
+                : [FilingSection(key: filing.form.uppercased(), title: "\(filing.form) — \(filing.description ?? "main document")", text: text)]
+        }
+        // 8-K: the press release is usually exhibit 99.x.
+        if filing.form.uppercased().hasPrefix("8-K"), let folder = filing.indexURL {   // the filing's folder URL
+            if let obj = try? await http.getJSONObject(folder.appendingPathComponent("index.json")) {
+                for name in Self.exhibitNames(fromIndex: obj).prefix(3) {
+                    let url = folder.appendingPathComponent(name)
+                    guard let data = try? await http.get(url) else { continue }
+                    let text = name.lowercased().hasSuffix(".txt") ? Self.decode(data) : HTMLText.extract(Self.decode(data))
+                    urls.append(url)
+                    sections.append(FilingSection(key: "EX-99.\(sections.count)", title: "Exhibit 99 — \(name)", text: text))
+                }
+            }
+        }
+        guard !sections.isEmpty else { throw ProviderError.notFound("filing document") }
+        return FilingDocument(sections: sections, sourceURLs: urls)
+    }
+
+    static func decode(_ data: Data) -> String {
+        String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
+    }
+
+    /// EX-99 exhibit file names from a filing folder's index.json.
+    static func exhibitNames(fromIndex obj: Any) -> [String] {
+        guard let root = obj as? [String: Any], let dir = root["directory"] as? [String: Any],
+              let items = dir["item"] as? [[String: Any]] else { return [] }
+        return items.compactMap { $0["name"] as? String }.filter { name in
+            let n = name.lowercased()
+            return (n.contains("ex99") || n.contains("ex-99") || n.contains("ex_99") || n.contains("exhibit99"))
+                && (n.hasSuffix(".htm") || n.hasSuffix(".html") || n.hasSuffix(".txt"))
+        }.sorted()
+    }
 }
 
 public actor CIKCache {
     public static let shared = CIKCache()
     private(set) var companies: [ListedCompany]?
     func store(_ c: [ListedCompany]) { companies = c }
+
+    // A few recent companyfacts documents (several MB each), most recent last.
+    private var factsData: [(cik: Int, data: Data)] = []
+    func facts(_ cik: Int) -> Data? { factsData.last { $0.cik == cik }?.data }
+    func storeFacts(_ data: Data, cik: Int) {
+        factsData.removeAll { $0.cik == cik }
+        factsData.append((cik, data))
+        if factsData.count > 4 { factsData.removeFirst() }
+    }
 }
 
 /// Extracts annual statement lines from an XBRL companyfacts document.

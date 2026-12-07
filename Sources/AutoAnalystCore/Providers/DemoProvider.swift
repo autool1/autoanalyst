@@ -250,13 +250,102 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
                                                   ("10-K", nil, "Annual report"), ("DEF 14A", nil, "Proxy statement")]
         return forms.enumerated().map { i, f in
             Filing(accessionNumber: "0000000000-26-\(String(format: "%06d", i))", form: f.0,
-                   filedAt: Date().addingTimeInterval(Double(-i) * 86_400 * 18), reportDate: nil,
+                   filedAt: Date().addingTimeInterval(Double(-i) * 86_400 * 18),
+                   reportDate: f.0.hasPrefix("10-") ? DateFormats.ymd.string(from: Date().addingTimeInterval(Double(-i) * 86_400 * 18 - 35 * 86_400)) : nil,
                    description: f.2 + " (demo)", items: f.1, documentURL: nil, indexURL: nil)
         }
     }
 
     public func annualFinancials(_ ticker: String) async throws -> [AnnualFinancials] {
         Self.financials(for: try Self.company(ticker))
+    }
+
+    /// Synthesises a quarterly or annual history from the demo financials.
+    public func filingNumbers(_ ticker: String, filing: Filing) async throws -> FilingNumbers? {
+        let c = try Self.company(ticker)
+        let years = Self.financials(for: c)
+        let annual = filing.form.uppercased().hasPrefix("10-K")
+        guard filing.form.uppercased().hasPrefix("10-") else { return nil }
+        let cal = Calendar(identifier: .gregorian)
+        // Period ends: year-ends for 10-K; quarter-ends for 10-Q.
+        var ends: [(end: Date, start: Date, scale: Double, yearIndex: Int)] = []
+        if annual {
+            for (i, y) in years.enumerated() {
+                let e = cal.date(from: DateComponents(year: y.fiscalYear, month: 12, day: 31))!
+                ends.append((e, cal.date(byAdding: .day, value: -364, to: e)!, 1, i))
+            }
+        } else {
+            // 10-Qs cover Q1–Q3 (Q4 is in the 10-K): nine quarters over the last three years.
+            for (yi, y) in years.enumerated().suffix(3) {
+                for month in [3, 6, 9] {
+                    guard let e = cal.date(from: DateComponents(year: y.fiscalYear, month: month + 1, day: 0)) else { continue }
+                    ends.append((e, cal.date(byAdding: .day, value: -90, to: e)!, 0.24 + Double(month) * 0.002, yi))
+                }
+            }
+        }
+        var rng = SeededRandom(seed: Self.seed(for: c.ticker) &+ 9)
+        /// `flow`: has a start date; `scaled`: quarterly value is a fraction of the annual one.
+        func series(_ f: (AnnualFinancials) -> Double?, flow: Bool, scaled: Bool) -> [FactPoint] {
+            ends.compactMap { p in
+                guard let v = f(years[p.yearIndex]) else { return nil }
+                let wobble = Double.random(in: 0.97...1.03, using: &rng)
+                return FactPoint(start: flow ? DateFormats.ymd.string(from: p.start) : nil, end: DateFormats.ymd.string(from: p.end),
+                                 value: v * (scaled ? p.scale : 1) * wobble, form: filing.form, filed: nil, accession: nil)
+            }
+        }
+        let lines: [(key: String, value: (AnnualFinancials) -> Double?, flow: Bool, scaled: Bool)] = [
+            ("revenue", { $0.revenue }, true, true), ("grossProfit", { $0.grossProfit }, true, true),
+            ("rnd", { $0.researchAndDevelopment }, true, true), ("operatingIncome", { $0.operatingIncome }, true, true),
+            ("netIncome", { $0.netIncome }, true, true), ("eps", { $0.epsDiluted }, true, true),
+            ("dilutedShares", { $0.sharesOutstanding }, true, false),
+            ("operatingCashFlow", { $0.operatingCashFlow }, true, true), ("capex", { $0.capex }, true, true),
+            ("cash", { $0.cash }, false, false), ("totalAssets", { $0.totalAssets }, false, false),
+            ("longTermDebt", { $0.longTermDebt }, false, false), ("equity", { $0.equity }, false, false),
+        ]
+        var items: [FilingLineItem] = []
+        for line in lines {
+            guard let spec = LineItemCatalog.items.first(where: { $0.key == line.key }) else { continue }
+            let h = series(line.value, flow: line.flow, scaled: line.scaled)
+            guard let current = h.last, let e = current.endDate else { continue }
+            let prior = h.first { p in
+                guard let d = p.endDate else { return false }
+                return abs(e.timeIntervalSince(d) / 86_400 - 365) < 20
+            }
+            items.append(FilingLineItem(spec: spec, current: current, prior: prior, history: h))
+        }
+        guard let end = items.first?.current.end else { return nil }
+        return FilingNumbers(periodEnd: end, periodLabel: annual ? "12 months" : "3 months", items: items)
+    }
+
+    public func filingDocument(_ ticker: String, filing: Filing) async throws -> FilingDocument {
+        let c = try Self.company(ticker)
+        let growth = c.raw["revenueGrowthTTMYoy"] ?? c.raw["revenueGrowth5Y"] ?? 5
+        let name = c.name
+        let mdna = """
+        Overview. \(name) is a fictional company used to demonstrate AutoAnalyst. All figures in this document are synthetic.
+        Revenue increased \(String(format: "%.1f", growth))% compared with the prior-year period, driven primarily by higher unit volumes in our core segment and the full-period contribution of products launched last year, partially offset by lower pricing in certain regions.
+        Gross margin was affected by a favourable product mix and lower freight costs, partially offset by higher component costs. We expect gross margin to remain within our long-term range next quarter.
+        Research and development expense increased as we expanded engineering headcount to support our next product cycle. Selling, general and administrative expense grew more slowly than revenue, reflecting operating leverage.
+        Operating income increased as a result of the factors above. Our effective tax rate was broadly unchanged.
+        Liquidity and capital resources. Cash provided by operating activities was strong and funded capital expenditures for new manufacturing capacity, our quarterly dividend and share repurchases under the existing authorisation. We believe our cash and cash equivalents, together with available borrowing capacity, are sufficient to meet our needs for at least the next twelve months. Long-term debt was unchanged; our notes mature between 2029 and 2034.
+        """
+        let risks = """
+        Our results depend on demand in a small number of end markets; a slowdown in those markets could reduce revenue.
+        We rely on a limited number of suppliers for certain components, and supply disruptions or cost increases could hurt our gross margin.
+        Changes in interest rates and foreign exchange rates may affect our financial results and the value of our investments.
+        New: we are increasing our use of AI tools in product development and customer support, which introduces regulatory, security and reputational risks.
+        """
+        if filing.form.uppercased().hasPrefix("10-") {
+            let is10Q = filing.form.uppercased().hasPrefix("10-Q")
+            return FilingDocument(sections: [
+                FilingSection(key: is10Q ? "2" : "7", title: is10Q ? "Item 2. Management's Discussion & Analysis" : "Item 7. Management's Discussion & Analysis", text: mdna),
+                FilingSection(key: "1A", title: "Item 1A. Risk Factors", text: risks),
+            ], sourceURLs: [])
+        }
+        let release = """
+        \(name) reports results (demo press release). Revenue grew \(String(format: "%.1f", growth))% year over year.         "We delivered another quarter of disciplined execution," said the chief executive officer of this fictional company.         The company reaffirmed its full-year outlook and announced a quarterly dividend.
+        """
+        return FilingDocument(sections: [FilingSection(key: "EX-99.1", title: "Exhibit 99.1 — Press release (demo)", text: release)], sourceURLs: [])
     }
 
     static func financials(for c: DemoCompany) -> [AnnualFinancials] {

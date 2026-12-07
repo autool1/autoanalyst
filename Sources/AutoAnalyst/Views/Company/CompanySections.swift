@@ -259,6 +259,7 @@ struct NewsSection: View {
 
 struct FilingsSection: View {
     let model: CompanyViewModel
+    var onRead: ((Filing) -> Void)? = nil
     @State private var category: FilingCategory? = nil
 
     var body: some View {
@@ -281,6 +282,9 @@ struct FilingsSection: View {
                             if let items = f.items { Text("Items \(items)").font(.caption).foregroundStyle(.secondary) }
                         }
                         Spacer()
+                        if let onRead, FilingReaderModel.isReadable(f) {
+                            Button("Read & explain") { onRead(f) }.font(.caption).buttonStyle(.link)
+                        }
                         if let url = f.indexURL { Link("Exhibits", destination: url).font(.caption) }
                         if let url = f.documentURL { Link("Open", destination: url).font(.caption) }
                     }

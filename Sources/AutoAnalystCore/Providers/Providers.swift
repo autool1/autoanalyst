@@ -39,6 +39,10 @@ public protocol FilingsProvider: Sendable {
     func listedCompanies() async throws -> [ListedCompany]
     func filings(_ ticker: String, limit: Int) async throws -> [Filing]
     func annualFinancials(_ ticker: String) async throws -> [AnnualFinancials]
+    /// Line items reported in one 10-Q / 10-K, with prior-year comparables and history.
+    func filingNumbers(_ ticker: String, filing: Filing) async throws -> FilingNumbers?
+    /// The filing's text split into sections (Items for 10-K/10-Q; exhibits such as EX-99.1 for 8-K).
+    func filingDocument(_ ticker: String, filing: Filing) async throws -> FilingDocument
 }
 
 public protocol MacroProvider: Sendable {
