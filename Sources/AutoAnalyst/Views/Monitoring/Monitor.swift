@@ -225,7 +225,7 @@ final class Monitor {
                 let content = UNMutableNotificationContent()
                 content.title = "Your daily brief is ready"
                 content.body = String(r.text.replacingOccurrences(of: "#", with: "").prefix(140))
-                UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: brief.id.uuidString, content: content, trigger: nil))
+                try? await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: brief.id.uuidString, content: content, trigger: nil))
             }
         } catch {
             briefError = error.localizedDescription

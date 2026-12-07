@@ -29,7 +29,8 @@ final class AgentModel {
     var running = false
     var usage: String?
     private var task: Task<Void, Never>?
-    private var tokensIn = 0, tokensOut = 0
+    private var tokensIn = 0
+    private var tokensOut = 0
 
     static let suggestions = [
         "Which companies on my watchlist have the strongest balance sheets, and which the weakest? Why?",

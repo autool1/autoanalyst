@@ -218,6 +218,9 @@ enum Fmt {
         guard let v else { return "–" }
         return id.definition.unit.format(v)
     }
+
+    /// Green for gains, red for losses (same as `Color.change`).
+    static func change(_ v: Double?) -> Color { Color.change(v) }
 }
 
 extension Color {
