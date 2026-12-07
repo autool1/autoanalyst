@@ -539,3 +539,24 @@ extension DemoProvider: FundHoldingsProvider {
     }
 }
 
+// MARK: - Demo segments
+
+extension DemoProvider: SegmentProvider {
+    public func segments(_ ticker: String, filing: Filing) async throws -> [SegmentBreakdown] {
+        let c = try Self.company(ticker)
+        guard filing.form.uppercased().hasPrefix("10-"), let rev = Self.financials(for: c).last?.revenue else { return [] }
+        let scale = filing.form.uppercased().hasPrefix("10-Q") ? 0.25 : 1
+        func rows(_ parts: [(String, Double, Double)]) -> [SegmentRow] {
+            parts.map { SegmentRow(member: "demo:\($0.0.replacingOccurrences(of: " ", with: ""))Member", label: $0.0, value: rev * scale * $0.1,
+                                   prior: rev * scale * $0.1 / (1 + $0.2), operatingIncome: rev * scale * $0.1 * 0.2) }
+        }
+        let end = filing.reportDate ?? DateFormats.ymd.string(from: filing.filedAt)
+        return [
+            SegmentBreakdown(axis: "StatementBusinessSegmentsAxis", title: "Business segments", periodEnd: end,
+                             rows: rows([("Core Products", 0.62, 0.05), ("Services", 0.28, 0.14), ("New Ventures", 0.10, 0.40)])),
+            SegmentBreakdown(axis: "StatementGeographicalAxis", title: "Geography", periodEnd: end,
+                             rows: rows([("Americas", 0.55, 0.06), ("Europe", 0.27, 0.03), ("Asia Pacific", 0.18, 0.12)])),
+        ]
+    }
+}
+

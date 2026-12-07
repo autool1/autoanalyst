@@ -10,6 +10,7 @@ final class FilingReaderModel {
     let ticker: String
     var selected: Filing?
     var numbers: Loadable<FilingNumbers> = .idle
+    var segments: Loadable<[SegmentBreakdown]> = .idle
     var document: Loadable<FilingDocument> = .idle
     var contexts: [String: NumberContext] = [:]
     var expandedItem: String?
@@ -60,6 +61,7 @@ final class FilingReaderModel {
         selected = filing
         numbers = .loading
         document = .loading
+        segments = .loading
         contexts = [:]
         expandedItem = nil
         sectionKey = nil
@@ -67,11 +69,12 @@ final class FilingReaderModel {
         summaryError = nil
         resetConversation()
 
-        let provider = state.filings, t = ticker, universe = state.universe
+        let provider = state.filings, t = ticker, universe = state.universe, segmentProvider = state.segmentProvider
         loadTask?.cancel()
         loadTask = Task {
             async let n = Self.capture { try await provider.filingNumbers(t, filing: filing) }
             async let d = Self.capture { try await provider.filingDocument(t, filing: filing) }
+            async let seg = Self.capture { try await segmentProvider.segments(t, filing: filing) }
             let numbersResult = await n
             let documentResult = await d
             guard !Task.isCancelled, self.selected == filing else { return }
@@ -87,6 +90,7 @@ final class FilingReaderModel {
             default: break
             }
             document = documentResult
+            segments = await seg
             if let doc = documentResult.value {
                 sectionKey = doc.sections.first { ["7", "2", "EX-99.1"].contains($0.key) }?.key ?? doc.sections.first?.key
             }

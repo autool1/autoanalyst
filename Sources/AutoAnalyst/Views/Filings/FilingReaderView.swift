@@ -48,6 +48,7 @@ struct FilingReaderView: View {
                     if reader.selected != nil {
                         claudePanel
                         numbersCard
+                        SegmentsCard(segments: reader.segments)
                         documentCard
                     }
                 }
@@ -505,5 +506,56 @@ private struct RiskDiffSection: View {
             out += piece
         }
         return out
+    }
+}
+
+// MARK: - Segments
+
+@MainActor
+struct SegmentsCard: View {
+    let segments: Loadable<[SegmentBreakdown]>
+    @State private var axis: String?
+
+    var body: some View {
+        switch segments {
+        case .loaded(let all) where !all.isEmpty:
+            let current = all.first { $0.axis == axis } ?? all[0]
+            SectionCard(title: "Revenue breakdown", subtitle: "From the filing's XBRL detail (period ending \(current.periodEnd)). Growth is vs the same period a year earlier.") {
+                if all.count > 1 {
+                    Picker("Breakdown", selection: Binding(get: { current.axis }, set: { axis = $0 })) {
+                        ForEach(all) { Text($0.title).tag($0.axis) }
+                    }
+                    .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
+                }
+                HStack(alignment: .top, spacing: 18) {
+                    Chart(current.rows) { r in
+                        SectorMark(angle: .value("Revenue", r.value), innerRadius: .ratio(0.55), angularInset: 1)
+                            .foregroundStyle(by: .value("Segment", r.label))
+                    }
+                    .frame(width: 200, height: 200)
+                    Grid(alignment: .trailing, horizontalSpacing: 14, verticalSpacing: 4) {
+                        GridRow {
+                            Text(current.title).gridColumnAlignment(.leading)
+                            Text("Revenue"); Text("Share"); Text("YoY"); Text("Op. margin")
+                        }
+                        .font(.caption.weight(.semibold))
+                        ForEach(current.rows) { r in
+                            GridRow {
+                                Text(r.label)
+                                Text(FilingFormat.compact(r.value, unit: "USD")).monospacedDigit()
+                                Text(String(format: "%.0f%%", current.share(r))).monospacedDigit()
+                                Text(r.growth.map { String(format: "%+.1f%%", $0) } ?? "–").monospacedDigit().foregroundStyle(Fmt.change(r.growth))
+                                Text(r.operatingIncome.map { String(format: "%.1f%%", $0 / r.value * 100) } ?? "–").monospacedDigit()
+                            }
+                            .font(.callout)
+                        }
+                    }
+                }
+                Text("Segments can overlap with eliminations or 'corporate' lines, so shares are of the listed rows.")
+                    .font(.caption2).foregroundStyle(.tertiary)
+            }
+        default:
+            EmptyView()
+        }
     }
 }

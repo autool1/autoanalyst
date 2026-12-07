@@ -165,6 +165,21 @@ public struct EdgarProvider: FilingsProvider {
     }
 }
 
+// MARK: - Segments
+
+extension EdgarProvider: SegmentProvider {
+    public func segments(_ ticker: String, filing: Filing) async throws -> [SegmentBreakdown] {
+        try checkConfigured()
+        let form = filing.form.uppercased()
+        guard form.hasPrefix("10-K") || form.hasPrefix("10-Q") || form.hasPrefix("20-F") || form.hasPrefix("40-F"),
+              let folder = filing.indexURL else { return [] }
+        let index = try await http.getJSONObject(folder.appendingPathComponent("index.json"))
+        guard let name = XBRLInstance.instanceName(fromIndex: index) else { return [] }
+        let data = try await http.get(folder.appendingPathComponent(name))
+        return XBRLInstance.segments(from: data, annual: !form.hasPrefix("10-Q"))
+    }
+}
+
 // MARK: - 13F holdings
 
 extension EdgarProvider: FundHoldingsProvider {

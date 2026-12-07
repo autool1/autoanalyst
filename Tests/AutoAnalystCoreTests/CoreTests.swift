@@ -1394,3 +1394,44 @@ final class CustomMetricTests: XCTestCase {
         XCTAssertEqual(try d.decode(ThesisProfile.self, from: JSONSerialization.data(withJSONObject: obj)).customCriteria, [])
     }
 }
+
+final class SegmentTests: XCTestCase {
+    func testInstanceParsingBySegmentAndGeography() throws {
+        let xml = """
+        <?xml version="1.0"?>
+        <xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:us-gaap="http://fasb.org/us-gaap/2024" xmlns:xbrldi="http://xbrl.org/2006/xbrldi">
+          <xbrli:context id="FY24"><xbrli:entity><xbrli:identifier scheme="x">1</xbrli:identifier></xbrli:entity>
+            <xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+          <xbrli:context id="FY24_A"><xbrli:entity><xbrli:identifier scheme="x">1</xbrli:identifier>
+            <xbrli:segment><xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">abc:CloudSegmentMember</xbrldi:explicitMember></xbrli:segment></xbrli:entity>
+            <xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+          <xbrli:context id="FY24_B"><xbrli:entity><xbrli:identifier scheme="x">1</xbrli:identifier>
+            <xbrli:segment><xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">abc:DevicesSegmentMember</xbrldi:explicitMember></xbrli:segment></xbrli:entity>
+            <xbrli:period><xbrli:startDate>2024-01-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+          <xbrli:context id="FY23_A"><xbrli:entity><xbrli:identifier scheme="x">1</xbrli:identifier>
+            <xbrli:segment><xbrldi:explicitMember dimension="us-gaap:StatementBusinessSegmentsAxis">abc:CloudSegmentMember</xbrldi:explicitMember></xbrli:segment></xbrli:entity>
+            <xbrli:period><xbrli:startDate>2023-01-01</xbrli:startDate><xbrli:endDate>2023-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+          <us-gaap:Revenues contextRef="FY24" unitRef="usd" decimals="-6">1000</us-gaap:Revenues>
+          <us-gaap:Revenues contextRef="FY24_A" unitRef="usd" decimals="-6">600</us-gaap:Revenues>
+          <us-gaap:Revenues contextRef="FY24_B" unitRef="usd" decimals="-6">400</us-gaap:Revenues>
+          <us-gaap:Revenues contextRef="FY23_A" unitRef="usd" decimals="-6">500</us-gaap:Revenues>
+          <us-gaap:OperatingIncomeLoss contextRef="FY24_A" unitRef="usd" decimals="-6">150</us-gaap:OperatingIncomeLoss>
+        </xbrli:xbrl>
+        """
+        let b = XBRLInstance.segments(from: Data(xml.utf8), annual: true)
+        XCTAssertEqual(b.count, 1)
+        let seg = try XCTUnwrap(b.first)
+        XCTAssertEqual(seg.title, "Business segments")
+        XCTAssertEqual(seg.rows.map(\.label), ["Cloud", "Devices"])
+        XCTAssertEqual(seg.rows[0].growth ?? 0, 20, accuracy: 1e-9)
+        XCTAssertEqual(seg.rows[0].operatingIncome, 150)
+        XCTAssertEqual(seg.share(seg.rows[1]), 40, accuracy: 1e-9)
+    }
+
+    func testPrettifyAndInstancePicker() {
+        XCTAssertEqual(XBRLInstance.prettify("aapl:GreaterChinaSegmentMember"), "Greater China")
+        XCTAssertEqual(XBRLInstance.prettify("us-gaap:NonUsMember"), "Non Us")
+        let index: [String: Any] = ["directory": ["item": [["name": "abc-20241231.htm"], ["name": "abc-20241231_htm.xml"], ["name": "abc-20241231_lab.xml"]]]]
+        XCTAssertEqual(XBRLInstance.instanceName(fromIndex: index), "abc-20241231_htm.xml")
+    }
+}
