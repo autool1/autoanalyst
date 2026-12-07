@@ -1692,3 +1692,72 @@ final class InstitutionalOwnershipTests: XCTestCase {
         XCTAssertTrue(KillCriteria.metricChoices.contains(ParameterID.institutionalOwnership.rawValue))
     }
 }
+
+final class ThesisScorecardTests: XCTestCase {
+    let created = Date(timeIntervalSince1970: 1_700_000_000)
+
+    func testOutcomePicksClosestScenarioAndScores() throws {
+        let h = JournalAndReportTests.makeSample(created: created)
+        // Bear 81 (25%), base 121 (50%), bull 144 (25%); start 100, expected 116.75.
+        let o = try XCTUnwrap(ThesisScorer.outcome(for: h, endPrice: 125))
+        XCTAssertEqual(o.realizedScenario, "base")
+        XCTAssertEqual(o.probabilityOnRealized, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(o.brier, 0.25 * 0.25 + 0.5 * 0.5 + 0.25 * 0.25, accuracy: 1e-9)   // 0.375
+        XCTAssertTrue(o.withinRange)
+        XCTAssertEqual(o.directionCorrect, true)
+        XCTAssertEqual(o.returnPercent, 25, accuracy: 1e-9)
+        XCTAssertNil(o.killFiredBefore)
+
+        let crash = try XCTUnwrap(ThesisScorer.outcome(for: h, endPrice: 60))
+        XCTAssertEqual(crash.realizedScenario, "bear")
+        XCTAssertFalse(crash.withinRange)
+        XCTAssertEqual(crash.directionCorrect, false)
+        XCTAssertNil(ThesisScorer.outcome(for: h, endPrice: 0))
+    }
+
+    func testHorizonAndClosePriceLookup() throws {
+        let h = JournalAndReportTests.makeSample(created: created)
+        let end = try XCTUnwrap(ThesisScorer.horizonEnd(h))
+        XCTAssertEqual(Calendar(identifier: .gregorian).dateComponents([.month], from: created, to: end).month, 12)
+        XCTAssertTrue(ThesisScorer.isFinished(h, now: end.addingTimeInterval(1)))
+        XCTAssertFalse(ThesisScorer.isFinished(h, now: end.addingTimeInterval(-86_400)))
+        let bar = { (d: Double, c: Double) in PriceBar(date: end.addingTimeInterval(d * 86_400), open: c, high: c, low: c, close: c, volume: 0) }
+        XCTAssertEqual(ThesisScorer.close(onOrBefore: end, in: [bar(-5, 90), bar(-2, 95), bar(1, 99)]), 95)
+        XCTAssertNil(ThesisScorer.close(onOrBefore: end, in: [bar(-10, 90)]))          // too old to stand in
+    }
+
+    func testKillCriteriaCountOnlyIfBrokenBeforeHorizon() throws {
+        var h = JournalAndReportTests.makeSample(created: created)
+        let end = try XCTUnwrap(ThesisScorer.horizonEnd(h))
+        h.killCriteria = [KillCriterion(metric: "price", comparison: .below, threshold: 90, firstBrokenAt: end.addingTimeInterval(86_400))]
+        XCTAssertEqual(ThesisScorer.outcome(for: h, endPrice: 80)?.killFiredBefore, false)
+        h.killCriteria[0].firstBrokenAt = end.addingTimeInterval(-30 * 86_400)
+        XCTAssertEqual(ThesisScorer.outcome(for: h, endPrice: 80)?.killFiredBefore, true)
+    }
+
+    func testScorecardAggregatesCalibrationAndGroups() throws {
+        let h = JournalAndReportTests.makeSample(created: created)
+        let outcomes = [125.0, 122, 80, 150].compactMap { ThesisScorer.outcome(for: h, endPrice: $0) }
+        let c = try XCTUnwrap(ThesisScorer.scorecard(outcomes))
+        XCTAssertEqual(c.outcomes.count, 4)
+        // Realized: base, base, bear, bull → probabilities 0.5, 0.5, 0.25, 0.25.
+        XCTAssertEqual(c.meanProbabilityOnRealized, 0.375, accuracy: 1e-9)
+        XCTAssertEqual(c.rangeHitRate, 0.5, accuracy: 1e-9)                    // 80 and 150 fall outside 81–144
+        XCTAssertEqual(c.uniformBrier, 2.0 / 3.0, accuracy: 1e-9)
+        // 25% bucket: 8 forecasts, 2 hits; 50% bucket: 4 forecasts, 2 hits.
+        let low = try XCTUnwrap(c.calibration.first { $0.label == "20–40%" })
+        XCTAssertEqual(low.forecasts, 8); XCTAssertEqual(low.hits, 2)
+        let mid = try XCTUnwrap(c.calibration.first { $0.label == "40–60%" })
+        XCTAssertEqual(mid.forecasts, 4); XCTAssertEqual(mid.hits, 2)
+        XCTAssertEqual(c.overconfidence, 0, accuracy: 1e-9)                    // 25% vs 25% hit, 50% vs 50% hit
+        XCTAssertEqual(c.byConfidence.map(\.label), ["medium"])
+        XCTAssertEqual(c.bySector.first?.count, 4)
+        XCTAssertNil(ThesisScorer.scorecard([]))
+    }
+
+    func testOlderKillCriteriaDecodeWithoutBreakDate() throws {
+        let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","metric":"price","comparison":"falls below","threshold":90,"note":""}"#
+        let c = try JSONDecoder().decode(KillCriterion.self, from: Data(json.utf8))
+        XCTAssertNil(c.firstBrokenAt)
+    }
+}

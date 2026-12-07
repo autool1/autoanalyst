@@ -19,8 +19,12 @@ public struct KillCriterion: Codable, Hashable, Sendable, Identifiable {
     public var threshold: Double
     /// Why this would mean the thesis is wrong (optional).
     public var note: String
+    /// When the monitor first saw it broken (kept for the thesis scorecard).
+    public var firstBrokenAt: Date?
 
-    public init(id: UUID = UUID(), metric: String, comparison: Comparison, threshold: Double, note: String = "") {
+    public init(id: UUID = UUID(), metric: String, comparison: Comparison, threshold: Double, note: String = "",
+                firstBrokenAt: Date? = nil) {
+        self.firstBrokenAt = firstBrokenAt
         self.id = id
         self.metric = metric
         self.comparison = comparison

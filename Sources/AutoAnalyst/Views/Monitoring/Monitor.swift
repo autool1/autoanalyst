@@ -126,12 +126,29 @@ final class Monitor {
 
         let (newEvents, newState) = AlertEngine.evaluate(rules: rules, snapshot: snapshot, state: state)
         state = newState
+        recordKillCriteriaBreaks(app, snapshot: snapshot)
         if !newEvents.isEmpty {
             events.insert(contentsOf: newEvents, at: 0)
             notify(newEvents)
         }
         lastRun = Date()
         save()
+    }
+
+    /// Remembers when each kill criterion first broke, for the thesis scorecard.
+    private func recordKillCriteriaBreaks(_ app: AppState, snapshot: MonitorSnapshot) {
+        var changed = false
+        for i in app.hypotheses.indices where !app.hypotheses[i].killCriteria.isEmpty {
+            let t = app.hypotheses[i].input.ticker
+            let values = KillCriteria.values(metrics: snapshot.metrics[t] ?? [:], price: snapshot.quotes[t]?.price)
+            for s in KillCriteria.evaluate(app.hypotheses[i].killCriteria, values: values) where s.state == .broken {
+                guard let j = app.hypotheses[i].killCriteria.firstIndex(where: { $0.id == s.criterion.id }),
+                      app.hypotheses[i].killCriteria[j].firstBrokenAt == nil else { continue }
+                app.hypotheses[i].killCriteria[j].firstBrokenAt = Date()
+                changed = true
+            }
+        }
+        if changed { app.saveHypotheses() }
     }
 
     private func notify(_ events: [AlertEvent]) {

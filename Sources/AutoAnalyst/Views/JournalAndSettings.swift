@@ -9,6 +9,7 @@ struct JournalView: View {
     @Environment(AppState.self) private var state
     @State private var prices: [String: Double] = [:]
     @State private var selectedID: UUID?
+    @State private var showScorecard = false
 
     var body: some View {
         Group {
@@ -46,6 +47,14 @@ struct JournalView: View {
             }
         }
         .navigationTitle("Thesis Journal")
+        .toolbar {
+            ToolbarItem {
+                Button { showScorecard = true } label: { Label("Scorecard", systemImage: "target") }
+                    .disabled(state.hypotheses.isEmpty)
+                    .help("How well your finished hypotheses were called")
+            }
+        }
+        .sheet(isPresented: $showScorecard) { ScorecardView() }
         .task(id: state.hypotheses.count) {
             for t in Set(state.hypotheses.map(\.input.ticker)) where prices[t] == nil {
                 prices[t] = (try? await state.market.quote(t))?.price
