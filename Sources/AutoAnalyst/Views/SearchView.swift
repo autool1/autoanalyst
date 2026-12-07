@@ -100,13 +100,29 @@ struct WatchlistView: View {
                             .foregroundStyle(Color.change(quotes[r.ticker]?.percentChange)).monospacedDigit()
                     }
                     TableColumn("") { r in
-                        Button { state.toggleWatchlist(r.ticker) } label: { Image(systemName: "star.slash") }
-                            .buttonStyle(.borderless)
-                    }.width(30)
+                        HStack(spacing: 8) {
+                            Button { state.addToComparison(r.ticker) } label: { Image(systemName: "rectangle.split.3x1") }
+                                .buttonStyle(.borderless).help("Compare")
+                            Button { state.toggleWatchlist(r.ticker) } label: { Image(systemName: "star.slash") }
+                                .buttonStyle(.borderless).help("Remove from watchlist")
+                        }
+                    }.width(60)
                 }
             }
         }
         .navigationTitle("Watchlist")
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    state.compareTickers = Array(state.watchlist.prefix(CompareModel.maxCompanies))
+                    state.selection = .compare
+                } label: {
+                    Label("Compare watchlist", systemImage: "rectangle.split.3x1")
+                }
+                .disabled(state.watchlist.count < 2)
+                .help("Open the first \(CompareModel.maxCompanies) watchlist companies in Compare")
+            }
+        }
         .task(id: state.watchlist) {
             for t in state.watchlist where quotes[t] == nil {
                 quotes[t] = try? await state.market.quote(t)
