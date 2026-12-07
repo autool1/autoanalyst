@@ -63,9 +63,9 @@ final class CompanyViewModel {
                 let mc = profile.value?.marketCapMillions.map { $0 * 1_000_000 }
                 values.merge(FundamentalsCalculator.derivedValues(years, marketCapUSD: mc)) { current, _ in current }
             }
-            // Values only the syncs compute (e.g. 13F institutional ownership).
+            // Values only the SEC syncs compute (13F institutional and Form 4 insider ownership).
             if let synced = state.universe.first(where: { $0.ticker == t })?.values {
-                values.merge(synced.filter { ParameterID(rawValue: $0.key)?.definition.source == .thirteenF }) { current, _ in current }
+                values.merge(synced.filter { ParameterID(rawValue: $0.key)?.definition.source.isFromSync == true }) { current, _ in current }
             }
             metrics = .loaded(values)
         case .failed(let message):

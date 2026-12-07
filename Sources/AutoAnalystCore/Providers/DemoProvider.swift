@@ -130,6 +130,9 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
             // Fictional 13F ownership: larger companies tend to be more widely held.
             let size = min(1, log10(max(c.raw["marketCapitalization"] ?? 1_000, 1)) / 6)
             values[ParameterID.institutionalOwnership.rawValue] = 25 + 55 * size + Double(seed(for: c.ticker) % 15)
+            // Fictional insider stakes: mostly small, some founder-led companies with large ones.
+            let s = seed(for: c.ticker)
+            values[ParameterID.insiderOwnership.rawValue] = s % 7 == 0 ? 15 + Double(s % 30) : Double(s % 40) / 10
             return UniverseEntry(ticker: c.ticker, name: c.name, sector: c.sector, country: "US",
                                  exchange: c.raw["marketCapitalization", default: 0] > 50_000 ? "NYSE" : "NASDAQ",
                                  values: values)

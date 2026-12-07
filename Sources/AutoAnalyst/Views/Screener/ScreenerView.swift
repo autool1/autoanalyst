@@ -140,6 +140,11 @@ struct ScreenerView: View {
                         ProgressView().controlSize(.small)
                         Text(Self.describe(phase)).font(.caption)
                     }
+                } else if let s = state.insiderStatus {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(s).font(.caption)
+                    }
                 } else if let err = state.syncError {
                     Text(err).font(.caption).foregroundStyle(.red)
                 } else if state.isDemo {
@@ -147,6 +152,8 @@ struct ScreenerView: View {
                 } else if state.universe.isEmpty {
                     Text("Sync to download metrics for the largest US companies (free tier: ~30 companies/min).")
                         .font(.caption).foregroundStyle(.secondary)
+                } else if let m = state.insiderMessage {
+                    Text(m).font(.caption).foregroundStyle(.secondary)
                 } else if let m = state.ownershipMessage {
                     Text(m).font(.caption).foregroundStyle(.secondary)
                 } else if let m = state.edgarMessage {
@@ -154,24 +161,24 @@ struct ScreenerView: View {
                 }
             }
             Spacer()
-            if state.isSyncing || state.isEdgarSyncing || state.isOwnershipSyncing {
+            if state.isSyncing || state.isEdgarSyncing || state.isOwnershipSyncing || state.isInsiderSyncing {
                 Button("Stop") { state.stopUniverseSync() }
             } else if !state.isDemo {
-                Button {
-                    state.startOwnershipSync()
+                Menu {
+                    Button("EDGAR deep sync") { state.startEdgarDeepSync() }
+                        .help("Adds Altman Z, Piotroski F, dilution and R&D / stock-comp / capex ratios from SEC filings (about 30 requests).")
+                    Button("Institutional ownership (13F)") { state.startOwnershipSync() }
+                        .help("Downloads the SEC's quarterly 13F data set (~100 MB) and estimates the share of each company held by institutions.")
+                    Button("Insider ownership (Form 4)") { state.startInsiderSync() }
+                        .help("Downloads eight quarters of the SEC's Form 3/4/5 data sets (~70 MB) and estimates the share held by insiders.")
+                    Divider()
+                    Text(state.ownershipInfo.map { "13F: holdings as of \($0.period), \($0.updated) companies" } ?? "13F: not run yet")
+                    Text(state.insiderInfo.map { "Form 4: \($0.quarters.last ?? "")–\($0.quarters.first ?? ""), \($0.updated) companies" } ?? "Form 4: not run yet")
                 } label: {
-                    Label("Institutional ownership (13F)", systemImage: "person.3")
+                    Label("SEC data", systemImage: "building.columns")
                 }
+                .fixedSize()
                 .disabled(state.universe.isEmpty)
-                .help(state.ownershipInfo.map { "Last run: holdings as of \($0.period), \($0.updated) companies. " } ?? ""
-                      + "Downloads the SEC's quarterly 13F data set (~100 MB) and estimates the share of each company held by institutions.")
-                Button {
-                    state.startEdgarDeepSync()
-                } label: {
-                    Label("EDGAR deep sync", systemImage: "building.columns")
-                }
-                .disabled(state.universe.isEmpty)
-                .help("Adds Altman Z, Piotroski F, dilution and R&D / stock-comp / capex ratios from SEC filings (about 30 requests).")
                 Button {
                     state.startUniverseSync()
                 } label: {
@@ -233,7 +240,7 @@ struct AddCriterionMenu: View {
                 Menu(group.rawValue) {
                     ForEach(ParameterRegistry.all.filter { $0.group == group }) { def in
                         if def.source.isScreenableNow {
-                            Button(def.source == .edgar || def.source == .thirteenF ? "\(def.name) (SEC data)" : def.name) { add(def.id) }
+                            Button(def.source == .edgar || def.source.isFromSync ? "\(def.name) (SEC data)" : def.name) { add(def.id) }
                                 .disabled(existing.contains(def.id))
                         } else {
                             Button("\(def.name) (\(Self.lockReason(def.source)))") {}.disabled(true)
@@ -252,6 +259,7 @@ struct AddCriterionMenu: View {
         case .premium: return "premium data"
         case .edgar: return "needs EDGAR deep sync"
         case .thirteenF: return "needs 13F ownership sync"
+        case .form4: return "needs Form 4 ownership sync"
         default: return ""
         }
     }

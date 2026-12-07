@@ -500,7 +500,7 @@ final class ResearchAssistantTests: XCTestCase {
                 C(parameter: "peTTM", lower: 30, upper: 5, weight: 3, mustHave: true, sectorRelative: false, why: "cheap"),
                 C(parameter: "peTTM", lower: 1, upper: 2, weight: 3, mustHave: false, sectorRelative: false, why: "dup"),
                 C(parameter: "evToEBITDA", lower: 0, upper: 30, weight: 2, mustHave: false, sectorRelative: true, why: "cheap vs peers"),
-                C(parameter: "insiderOwnership", lower: 0, upper: 50, weight: 2, mustHave: false, sectorRelative: false, why: "premium"),
+                C(parameter: "projectedEPSGrowthNextFY", lower: 0, upper: 50, weight: 2, mustHave: false, sectorRelative: false, why: "premium"),
                 C(parameter: "notAParameter", lower: 0, upper: 1, weight: 2, mustHave: false, sectorRelative: false, why: "bogus"),
             ],
             sectors: ["Technology", "Made-up sector"], countries: ["US"], notScreenable: ["Great management"])
@@ -520,7 +520,7 @@ final class ResearchAssistantTests: XCTestCase {
     func testCatalogueExcludesPremiumAndAnalystData() {
         let catalogue = ProfileBuilder.catalogue()
         XCTAssertTrue(catalogue.contains("peTTM"))
-        XCTAssertFalse(catalogue.contains("insiderOwnership"))
+        XCTAssertFalse(catalogue.contains("projectedEPSGrowthNextFY"))
         XCTAssertFalse(catalogue.lowercased().contains("recommendation"))
     }
 
@@ -651,9 +651,10 @@ final class ResearchAgentTests: XCTestCase {
             for r in schema["required"] as? [String] ?? [] { XCTAssertNotNil(props[r], "\(t["name"]!) requires \(r)") }
         }
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: tools))
-        // Paid-only data stays out; 13F institutional ownership is now screenable (estimated from SEC data).
-        XCTAssertFalse(ResearchAgent.screenableIDs.contains("insiderOwnership"))
+        // Paid-only data stays out; ownership is now screenable (estimated from SEC 13F and Form 4 data).
+        XCTAssertFalse(ResearchAgent.screenableIDs.contains("projectedEPSGrowthNextFY"))
         XCTAssertTrue(ResearchAgent.screenableIDs.contains("institutionalOwnership"))
+        XCTAssertTrue(ResearchAgent.screenableIDs.contains("insiderOwnership"))
     }
 
     func testScreenToolFiltersAndSorts() async {
@@ -1759,5 +1760,77 @@ final class ThesisScorecardTests: XCTestCase {
         let json = #"{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","metric":"price","comparison":"falls below","threshold":90,"note":""}"#
         let c = try JSONDecoder().decode(KillCriterion.self, from: Data(json.utf8))
         XCTAssertNil(c.firstBrokenAt)
+    }
+}
+
+final class InsiderOwnershipTests: XCTestCase {
+    func day(_ s: String) -> Date { InsiderOwnershipAggregator.date(s)! }
+
+    func testDatesAndLinks() {
+        XCTAssertEqual(DateFormats.ymd.string(from: day("31-JUL-2026")), "2026-07-31")
+        XCTAssertNil(InsiderOwnershipAggregator.date("2026-07-31"))
+        let html = """
+        <a href="/files/structureddata/data/insider-transactions-data-sets/2025q4_form345.zip">
+        <a href="/files/datastandardsinnovation/data/insider-transactions-data-sets/2026q3_form345.zip">
+        <a href="/files/structureddata/data/insider-transactions-data-sets/2026q1_form345.zip">
+        """
+        XCTAssertEqual(InsiderOwnershipSync.links(fromHTML: html).map(\.lastPathComponent),
+                       ["2026q3_form345.zip", "2026q1_form345.zip", "2025q4_form345.zip"])
+    }
+
+    func testWhichTitlesCount() {
+        XCTAssertTrue(InsiderOwnershipAggregator.countsAsCommon("Common Stock", derivative: false))
+        XCTAssertTrue(InsiderOwnershipAggregator.countsAsCommon("Class B Common Stock", derivative: true))
+        XCTAssertFalse(InsiderOwnershipAggregator.countsAsCommon("Stock Option (right to buy)", derivative: true))
+        XCTAssertFalse(InsiderOwnershipAggregator.countsAsCommon("Restricted Stock Units", derivative: true))
+        XCTAssertFalse(InsiderOwnershipAggregator.countsAsCommon("Class A Common Stock Units", derivative: true))
+        XCTAssertFalse(InsiderOwnershipAggregator.countsAsCommon("Series A Preferred Stock", derivative: false))
+        XCTAssertFalse(InsiderOwnershipAggregator.countsAsCommon("Common Stock", derivative: true))   // e.g. an RSU titled oddly
+    }
+
+    func testLatestHoldingPerInsiderGroupingAndStaleness() throws {
+        var a = InsiderOwnershipAggregator()
+        func filing(_ acc: String, _ issuer: Int, _ date: String, _ owners: [String]) {
+            a.addSubmission(accession: acc, issuerCIK: issuer, filingDate: day(date))
+            for o in owners { a.addOwner(accession: acc, ownerCIK: o) }
+        }
+        // CEO: older filing 100, newer 80 (sold); two rows in the newer filing, the later one wins.
+        filing("f1", 1, "01-JAN-2026", ["ceo"])
+        a.addPosition(accession: "f1", order: 1, title: "Common Stock", sharesAfter: 100, directOrIndirect: "D", nature: "", derivative: false)
+        filing("f2", 1, "01-MAR-2026", ["ceo"])
+        a.addPosition(accession: "f2", order: 5, title: "Common Stock", sharesAfter: 90, directOrIndirect: "D", nature: "", derivative: false)
+        a.addPosition(accession: "f2", order: 6, title: "Common Stock", sharesAfter: 80, directOrIndirect: "D", nature: "", derivative: false)
+        // The same trust holding described two ways ("By Trust" vs blank): counted once.
+        a.addPosition(accession: "f1", order: 2, title: "Common Stock", sharesAfter: 500, directOrIndirect: "I", nature: "By Trust", derivative: false)
+        a.addPosition(accession: "f2", order: 7, title: "Common Stock", sharesAfter: 501, directOrIndirect: "I", nature: "", derivative: false)
+        // Founder's Class B in the derivative table counts; options don't.
+        a.addPosition(accession: "f2", order: 8, title: "Class B Common Stock", sharesAfter: 1_000, directOrIndirect: "D", nature: "", derivative: true)
+        a.addPosition(accession: "f2", order: 9, title: "Stock Option", sharesAfter: 9_999, directOrIndirect: "D", nature: "", derivative: true)
+        // A fund and its partner file jointly, and the partner alone also reports the fund's stake indirectly.
+        filing("f3", 1, "01-APR-2026", ["fund", "partner"])
+        a.addPosition(accession: "f3", order: 1, title: "Common Stock", sharesAfter: 2_000, directOrIndirect: "I", nature: "By fund", derivative: false)
+        filing("f4", 1, "02-APR-2026", ["partner"])
+        a.addPosition(accession: "f4", order: 1, title: "Common Stock", sharesAfter: 2_000, directOrIndirect: "I", nature: "Held by Fund LP", derivative: false)
+        // An ex-director whose last filing is ~2 years older than the newest data: dropped.
+        filing("f5", 1, "01-JAN-2024", ["exdirector"])
+        a.addPosition(accession: "f5", order: 1, title: "Common Stock", sharesAfter: 7_000, directOrIndirect: "D", nature: "", derivative: false)
+        // Another company.
+        filing("f6", 2, "01-MAY-2026", ["other"])
+        a.addPosition(accession: "f6", order: 1, title: "Common Stock", sharesAfter: 42, directOrIndirect: "D", nature: "", derivative: false)
+        // A row for a filing we never saw is ignored.
+        a.addPosition(accession: "zz", order: 1, title: "Common Stock", sharesAfter: 1, directOrIndirect: "D", nature: "", derivative: false)
+
+        let held = a.insiderShares()
+        XCTAssertEqual(try XCTUnwrap(held[1]), 80 + 501 + 1_000 + 2_000, accuracy: 1e-9)
+        XCTAssertEqual(held[2], 42)
+        XCTAssertEqual(a.rowsRead, 12)
+    }
+
+    func testInsiderOwnershipIsScreenableAndInDemoData() {
+        XCTAssertTrue(ParameterID.insiderOwnership.definition.source.isScreenableNow)
+        XCTAssertTrue(ParameterID.insiderOwnership.definition.source.isFromSync)
+        let values = DemoProvider.universe().compactMap { $0.values[ParameterID.insiderOwnership.rawValue] }
+        XCTAssertEqual(values.count, DemoProvider.universe().count)
+        XCTAssertTrue(values.allSatisfy { (0...100).contains($0) })
     }
 }

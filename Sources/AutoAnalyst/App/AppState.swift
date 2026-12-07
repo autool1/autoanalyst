@@ -146,6 +146,11 @@ final class AppState {
     var ownershipMessage: String?
     var ownershipInfo: OwnershipSyncInfo?
     private var ownershipTask: Task<Void, Never>?
+    var insiderStatus: String?
+    var insiderMessage: String?
+    var insiderInfo: InsiderSyncInfo?
+    private var insiderTask: Task<Void, Never>?
+    var isInsiderSyncing: Bool { insiderTask != nil }
     var isOwnershipSyncing: Bool { ownershipTask != nil }
 
     // MARK: Navigation
@@ -225,6 +230,7 @@ final class AppState {
         noteDates = await store.load([String: Date].self, from: "note-dates.json") ?? [:]
         customMetrics = await store.load([CustomMetric].self, from: "custom-metrics.json") ?? []
         ownershipInfo = await store.load(OwnershipSyncInfo.self, from: StoreFiles.ownershipSync)
+        insiderInfo = await store.load(InsiderSyncInfo.self, from: StoreFiles.insiderSync)
         let cache = responseCache
         Task.detached(priority: .background) { await cache.prune() }
         reloadUniverse()
@@ -346,6 +352,55 @@ final class AppState {
         syncTask?.cancel()
         edgarTask?.cancel()
         ownershipTask?.cancel()
+        insiderTask?.cancel()
+    }
+
+    /// Shares outstanding per universe ticker: profiles saved by the universe sync, then Finnhub for the rest.
+    nonisolated static func sharesOutstanding(for universe: [UniverseEntry], store: JSONStore,
+                                              market: any MarketDataProvider) async throws -> [String: Double] {
+        let profiles = await store.load([String: CompanyProfile].self, from: StoreFiles.profileCache) ?? [:]
+        var shares: [String: Double] = [:]
+        for (t, p) in profiles { if let m = p.sharesOutstandingMillions, m > 0 { shares[t] = m * 1_000_000 } }
+        for e in universe where shares[e.ticker] == nil {
+            try Task.checkCancellation()
+            if let m = try? await market.profile(e.ticker).sharesOutstandingMillions, m > 0 { shares[e.ticker] = m * 1_000_000 }
+        }
+        return shares
+    }
+
+    /// Estimates insider ownership for every universe company from eight quarters of the SEC's Form 3/4/5 data sets.
+    func startInsiderSync() {
+        guard insiderTask == nil, !universe.isEmpty else { return }
+        guard let edgar = filings as? EdgarProvider, edgar.isConfigured else {
+            insiderMessage = "Insider ownership needs live SEC data: add your contact e-mail in Settings."
+            return
+        }
+        let snapshot = universe, store = self.store, market = self.market
+        insiderMessage = nil
+        insiderStatus = "Form 4: starting…"
+        insiderTask = Task { [weak self] in
+            do {
+                let shares = try await Self.sharesOutstanding(for: snapshot, store: store, market: market)
+                let listing = try await edgar.listedCompanies()
+                let (updated, info) = try await InsiderOwnershipSync(edgar: edgar).run(universe: snapshot, sharesOutstanding: shares,
+                                                                                       listing: listing) { [weak self] status in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isInsiderSyncing else { return }
+                        self.insiderStatus = status
+                    }
+                }
+                try? await store.save(updated, to: StoreFiles.universe)
+                try? await store.save(info, to: StoreFiles.insiderSync)
+                self?.universe = updated
+                self?.insiderInfo = info
+                self?.insiderMessage = "Insider ownership for \(info.updated) of \(updated.count) companies, from Form 3/4/5 filings \(info.quarters.last ?? "")–\(info.quarters.first ?? "")."
+            } catch let e where e is CancellationError || Task.isCancelled {
+            } catch {
+                self?.insiderMessage = error.localizedDescription
+            }
+            self?.insiderTask = nil
+            self?.insiderStatus = nil
+        }
     }
 
     /// Estimates institutional ownership for every universe company from the SEC's quarterly 13F data set
@@ -361,14 +416,7 @@ final class AppState {
         ownershipPhase = .finding
         ownershipTask = Task { [weak self] in
             do {
-                // Shares outstanding: profiles saved by the universe sync, then Finnhub for the rest.
-                let profiles = await store.load([String: CompanyProfile].self, from: StoreFiles.profileCache) ?? [:]
-                var shares: [String: Double] = [:]
-                for (t, p) in profiles { if let m = p.sharesOutstandingMillions, m > 0 { shares[t] = m * 1_000_000 } }
-                for e in snapshot where shares[e.ticker] == nil {
-                    try Task.checkCancellation()
-                    if let m = try? await market.profile(e.ticker).sharesOutstandingMillions, m > 0 { shares[e.ticker] = m * 1_000_000 }
-                }
+                let shares = try await Self.sharesOutstanding(for: snapshot, store: store, market: market)
                 let listing = try await edgar.listedCompanies()
                 let (updated, info) = try await OwnershipSync(edgar: edgar).run(universe: snapshot, sharesOutstanding: shares,
                                                                                 listing: listing) { [weak self] phase in
