@@ -16,6 +16,11 @@ struct JournalDetailView: View {
     @State private var thinking = ""
     @State private var error: String?
     @State private var task: Task<Void, Never>?
+    @State private var metricValues: [String: Double] = [:]
+    @State private var newMetric = KillCriterion.priceKey
+    @State private var newComparison = KillCriterion.Comparison.below
+    @State private var newThreshold: Double?
+    @State private var newNote = ""
 
     private var hypothesis: SavedHypothesis? { state.hypotheses.first { $0.id == hypothesisID } }
 
@@ -25,6 +30,7 @@ struct JournalDetailView: View {
                 VStack(alignment: .leading, spacing: 14) {
                     header(h)
                     progressCard(h)
+                    killCriteriaCard(h)
                     checkInCard(h)
                     if !h.checkIns.isEmpty { historyCard(h) }
                 }
@@ -46,6 +52,7 @@ struct JournalDetailView: View {
                 }
             }
             .onDisappear { task?.cancel() }
+            .task(id: hypothesisID) { await loadMetrics(h) }
         }
     }
 
@@ -79,6 +86,93 @@ struct JournalDetailView: View {
             }
             PathChart(hypothesis: h, currentPrice: currentPrice).frame(height: 220)
         }
+    }
+
+    // MARK: Kill criteria
+
+    private func killCriteriaCard(_ h: SavedHypothesis) -> some View {
+        let values = KillCriteria.values(metrics: metricValues, price: currentPrice)
+        return SectionCard(title: "Kill criteria",
+                           subtitle: "\"I'm wrong if…\" rules. They're checked on every monitoring pass, and you get an alert when one breaks.") {
+            if h.killCriteria.isEmpty {
+                Text("No kill criteria yet. Add the conditions under which this thesis would be wrong, so you notice when they happen.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            ForEach(KillCriteria.evaluate(h.killCriteria, values: values)) { s in
+                HStack(alignment: .firstTextBaseline, spacing: 8) {
+                    Image(systemName: s.state == .broken ? "xmark.octagon.fill" : s.state == .holding ? "checkmark.circle.fill" : "questionmark.circle")
+                        .foregroundStyle(s.state == .broken ? Color.red : s.state == .holding ? Color.green : Color.secondary)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(s.criterion.summary).font(.callout.weight(.medium))
+                        if !s.criterion.note.isEmpty { Text(s.criterion.note).font(.caption).foregroundStyle(.secondary) }
+                    }
+                    Spacer()
+                    Text(s.value.map { "now " + s.criterion.format($0) } ?? "no data")
+                        .font(.callout).monospacedDigit().foregroundStyle(s.state == .broken ? Color.red : Color.secondary)
+                    Button(role: .destructive) { deleteCriterion(s.criterion) } label: { Image(systemName: "trash") }
+                        .buttonStyle(.borderless)
+                }
+            }
+            Divider()
+            HStack {
+                Picker("Wrong if", selection: $newMetric) {
+                    ForEach(KillCriteria.metricChoices, id: \.self) { key in
+                        Text(KillCriterion(metric: key, comparison: .below, threshold: 0).metricName).tag(key)
+                    }
+                }
+                .frame(maxWidth: 260)
+                Picker("", selection: $newComparison) {
+                    ForEach(KillCriterion.Comparison.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .labelsHidden()
+                .frame(width: 120)
+                TextField(unitHint(newMetric), value: $newThreshold, format: .number)
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 90)
+                if let v = values[newMetric] {
+                    Text("now " + KillCriterion(metric: newMetric, comparison: .below, threshold: 0).format(v))
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            HStack {
+                TextField("Why it would mean you're wrong (optional)", text: $newNote)
+                    .textFieldStyle(.roundedBorder)
+                Button("Add") { addCriterion() }
+                    .disabled(newThreshold == nil)
+            }
+        }
+    }
+
+    private func unitHint(_ metric: String) -> String {
+        guard let p = ParameterID(rawValue: metric) else { return "Price" }
+        switch p.definition.unit {
+        case .percent: return "%"
+        case .multiple: return "×"
+        case .millions: return "$M"
+        default: return "Value"
+        }
+    }
+
+    private func addCriterion() {
+        guard let threshold = newThreshold, let i = state.hypotheses.firstIndex(where: { $0.id == hypothesisID }) else { return }
+        state.hypotheses[i].killCriteria.append(KillCriterion(metric: newMetric, comparison: newComparison, threshold: threshold,
+                                                              note: newNote.trimmingCharacters(in: .whitespacesAndNewlines)))
+        state.saveHypotheses()
+        newThreshold = nil
+        newNote = ""
+    }
+
+    private func deleteCriterion(_ c: KillCriterion) {
+        guard let i = state.hypotheses.firstIndex(where: { $0.id == hypothesisID }) else { return }
+        state.hypotheses[i].killCriteria.removeAll { $0.id == c.id }
+        state.saveHypotheses()
+    }
+
+    private func loadMetrics(_ h: SavedHypothesis) async {
+        let t = h.input.ticker
+        if let cached = state.monitor.metrics[t] { metricValues = cached }
+        metricValues = await Monitor.currentMetrics(t, market: state.market, price: currentPrice,
+                                                    synced: state.universe.first { $0.ticker == t }?.values)
     }
 
     // MARK: Check-ins

@@ -13,6 +13,8 @@ final class Monitor {
     var state = AlertState()
     var briefs: [DailyBrief] = []
     var quotes: [String: Quote] = [:]
+    /// Latest normalized parameter values for tickers with kill criteria.
+    var metrics: [String: [String: Double]] = [:]
     var lastRun: Date?
     var running = false
     var lastError: String?
@@ -96,7 +98,8 @@ final class Monitor {
         let market = app.market, filings = app.filings
         let watchlist = app.watchlist, hypotheses = app.hypotheses
         let needed = AlertEngine.tickers(for: rules, watchlist: watchlist, hypotheses: hypotheses)
-        let quoteTickers = needed.quotes.union(watchlist)
+        let killTickers = AlertEngine.killCriteriaTickers(hypotheses)
+        let quoteTickers = needed.quotes.union(watchlist).union(killTickers)
 
         var snapshot = MonitorSnapshot(watchlist: watchlist)
         snapshot.hypotheses = hypotheses
@@ -114,7 +117,12 @@ final class Monitor {
             snapshot.topByProfile[pid] = Screener.run(profile, universe: app.universe, customMetrics: app.customMetrics).prefix(r.topN).map(\.entry.ticker)
             snapshot.profileNames[pid] = profile.name
         }
+        for t in killTickers.sorted() {
+            snapshot.metrics[t] = await Self.currentMetrics(t, market: market, price: snapshot.quotes[t]?.price,
+                                                            synced: app.universe.first { $0.ticker == t }?.values)
+        }
         quotes.merge(snapshot.quotes) { _, new in new }
+        metrics.merge(snapshot.metrics) { _, new in new }
 
         let (newEvents, newState) = AlertEngine.evaluate(rules: rules, snapshot: snapshot, state: state)
         state = newState
@@ -230,6 +238,17 @@ final class Monitor {
         } catch {
             briefError = error.localizedDescription
         }
+    }
+
+    /// Today's parameter values for one ticker: fresh Finnhub metrics over the synced universe values
+    /// (which add EDGAR-derived ones such as Altman Z and Piotroski F).
+    nonisolated static func currentMetrics(_ ticker: String, market: any MarketDataProvider, price: Double?,
+                                           synced: [String: Double]?) async -> [String: Double] {
+        var values = synced ?? [:]
+        if let raw = try? await market.rawMetrics(ticker) {
+            values.merge(ParameterRegistry.normalize(finnhubMetrics: raw, price: price)) { _, fresh in fresh }
+        }
+        return values
     }
 
     nonisolated static func attempt<T>(_ work: @escaping @Sendable () async throws -> T) async -> T? {

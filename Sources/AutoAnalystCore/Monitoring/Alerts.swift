@@ -101,10 +101,13 @@ public struct MonitorSnapshot: Sendable {
     public var profileNames: [UUID: String]
     public var hypotheses: [SavedHypothesis]
     public var watchlist: [String]
+    /// Normalized parameter values per ticker, for hypotheses' kill criteria.
+    public var metrics: [String: [String: Double]]
 
     public init(quotes: [String: Quote] = [:], filings: [String: [Filing]] = [:], insiders: [String: [InsiderTransaction]] = [:],
                 topByProfile: [UUID: [String]] = [:], profileNames: [UUID: String] = [:], hypotheses: [SavedHypothesis] = [],
-                watchlist: [String] = []) {
+                watchlist: [String] = [], metrics: [String: [String: Double]] = [:]) {
+        self.metrics = metrics
         self.quotes = quotes
         self.filings = filings
         self.insiders = insiders
@@ -116,6 +119,11 @@ public struct MonitorSnapshot: Sendable {
 }
 
 public enum AlertEngine {
+    /// Tickers whose hypotheses have kill criteria (they need a quote and metrics on every pass).
+    public static func killCriteriaTickers(_ hypotheses: [SavedHypothesis]) -> Set<String> {
+        Set(hypotheses.filter { !$0.killCriteria.isEmpty }.map(\.input.ticker))
+    }
+
     /// Tickers the rules need quotes / filings / insider data for.
     public static func tickers(for rules: [AlertRule], watchlist: [String], hypotheses: [SavedHypothesis])
         -> (quotes: Set<String>, filings: Set<String>, insiders: Set<String>) {
@@ -232,6 +240,26 @@ public enum AlertEngine {
                         events.append(AlertEvent(ruleID: r.id, ticker: h.input.ticker, title: "Horizon reached: \(h.title)",
                                                  body: "Expected \(String(format: "%.2f", p.expectedPrice)); now \(String(format: "%.2f", q.price))."))
                     }
+                }
+            }
+        }
+        // Kill criteria are always checked: writing one is the opt-in. Alert once when a criterion breaks;
+        // it re-arms if the value recovers. No data → no change.
+        for h in s.hypotheses where !h.killCriteria.isEmpty {
+            let t = h.input.ticker
+            let values = KillCriteria.values(metrics: s.metrics[t] ?? [:], price: s.quotes[t]?.price)
+            for status in KillCriteria.evaluate(h.killCriteria, values: values) {
+                let key = "\(h.id.uuidString)|kill|\(status.criterion.id.uuidString)"
+                switch status.state {
+                case .broken:
+                    guard st.journalSent.insert(key).inserted, let v = status.value else { continue }
+                    let c = status.criterion
+                    events.append(AlertEvent(ruleID: nil, ticker: t, title: "\(t) thesis kill criterion broken",
+                                             body: "\(h.title): \(c.summary) (now \(c.format(v)))." + (c.note.isEmpty ? "" : " \(c.note)")))
+                case .holding:
+                    st.journalSent.remove(key)
+                case .noData:
+                    break
                 }
             }
         }

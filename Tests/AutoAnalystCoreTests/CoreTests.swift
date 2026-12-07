@@ -1458,3 +1458,78 @@ final class GlobalUniverseTests: XCTestCase {
         XCTAssertEqual(GlobalExchanges.all.first { $0.code == "WA" }?.name, "Warsaw")
     }
 }
+
+final class KillCriteriaTests: XCTestCase {
+    func testEvaluateHoldingBrokenAndNoData() {
+        let criteria = [
+            KillCriterion(metric: "grossMargin", comparison: .below, threshold: 40),
+            KillCriterion(metric: KillCriterion.priceKey, comparison: .above, threshold: 150),
+            KillCriterion(metric: "altmanZ", comparison: .below, threshold: 1.8),
+        ]
+        let values = KillCriteria.values(metrics: ["grossMargin": 38.5], price: 120)
+        let s = KillCriteria.evaluate(criteria, values: values)
+        XCTAssertEqual(s.map(\.state), [.broken, .holding, .noData])
+        XCTAssertEqual(s[0].value, 38.5)
+        XCTAssertEqual(s[1].value, 120)
+        XCTAssertNil(s[2].value)
+    }
+
+    func testSummaryUsesParameterNameAndUnit() {
+        let c = KillCriterion(metric: "grossMargin", comparison: .below, threshold: 40)
+        XCTAssertEqual(c.summary, "\(ParameterID.grossMargin.definition.name) falls below 40.0%")
+        XCTAssertEqual(KillCriterion(metric: KillCriterion.priceKey, comparison: .above, threshold: 12.5).summary, "Price rises above 12.50")
+    }
+
+    func testMetricChoicesExcludePremiumParameters() {
+        let choices = KillCriteria.metricChoices
+        XCTAssertEqual(choices.first, KillCriterion.priceKey)
+        XCTAssertFalse(choices.contains(ParameterID.shortInterestPctFloat.rawValue))
+        XCTAssertTrue(choices.contains(ParameterID.grossMargin.rawValue))
+    }
+
+    func testOlderJournalsDecodeWithoutKillCriteria() throws {
+        var h = JournalAndReportTests.makeSample(created: Date(timeIntervalSince1970: 1_700_000_000))
+        h.killCriteria = [KillCriterion(metric: "grossMargin", comparison: .below, threshold: 40, note: "Pricing power gone")]
+        let data = try JSONEncoder().encode(h)
+        XCTAssertEqual(try JSONDecoder().decode(SavedHypothesis.self, from: data).killCriteria, h.killCriteria)
+
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        obj["killCriteria"] = nil
+        let old = try JSONSerialization.data(withJSONObject: obj)
+        XCTAssertEqual(try JSONDecoder().decode(SavedHypothesis.self, from: old).killCriteria, [])
+    }
+
+    func testAlertFiresOnceWhileBrokenAndRearmsAfterRecovery() {
+        var h = JournalAndReportTests.makeSample(created: Date())
+        h.killCriteria = [KillCriterion(metric: "grossMargin", comparison: .below, threshold: 40)]
+        var state = AlertState()
+        func run(_ margin: Double?) -> [AlertEvent] {
+            var snap = MonitorSnapshot(quotes: ["ABC": Quote(price: 100)], hypotheses: [h])
+            if let margin { snap.metrics["ABC"] = ["grossMargin": margin] }
+            let r = AlertEngine.evaluate(rules: [], snapshot: snap, state: state)
+            state = r.state
+            return r.events
+        }
+        XCTAssertEqual(run(45).count, 0)          // holding
+        let broken = run(38)
+        XCTAssertEqual(broken.count, 1)           // breaks → one alert, even without any alert rules
+        XCTAssertEqual(broken.first?.ticker, "ABC")
+        XCTAssertTrue(broken.first?.body.contains("now 38.0%") ?? false)
+        XCTAssertEqual(run(37).count, 0)          // still broken → no repeat
+        XCTAssertEqual(run(nil).count, 0)         // no data → no change
+        XCTAssertEqual(run(37).count, 0)          // still remembered as sent
+        XCTAssertEqual(run(42).count, 0)          // recovers → re-armed
+        XCTAssertEqual(run(39).count, 1)          // breaks again → alerts again
+    }
+
+    func testKillCriteriaTickersAndCheckInPrompt() {
+        var h = JournalAndReportTests.makeSample(created: Date())
+        XCTAssertTrue(AlertEngine.killCriteriaTickers([h]).isEmpty)
+        h.killCriteria = [KillCriterion(metric: KillCriterion.priceKey, comparison: .below, threshold: 90, note: "Market disagrees")]
+        XCTAssertEqual(AlertEngine.killCriteriaTickers([h]), ["ABC"])
+        let today = CompanyContext(profile: h.context.profile, price: 85, metrics: [:], financials: [], headlines: [], analyst: nil)
+        let prompt = CheckInEngine.prompt(hypothesis: h, today: today, progress: nil)
+        XCTAssertTrue(prompt.contains("Price falls below 90.00: now 85.00 → BROKEN (Market disagrees)"))
+        XCTAssertTrue(Report.hypothesis(h, currentPrice: 85).contains("## Kill criteria"))
+    }
+}

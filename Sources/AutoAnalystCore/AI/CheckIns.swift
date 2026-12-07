@@ -163,6 +163,15 @@ public enum CheckInEngine {
             s += "Signposts: " + p.signposts.joined(separator: "; ") + "\n"
             s += "Invalidation signals: " + p.invalidationSignals.joined(separator: "; ") + "\n"
         }
+        if !h.killCriteria.isEmpty {
+            let values = KillCriteria.values(metrics: today.metrics, price: today.price)
+            s += "\n## The user's kill criteria (\"I'm wrong if…\")\n"
+            for st in KillCriteria.evaluate(h.killCriteria, values: values) {
+                let now = st.value.map { st.criterion.format($0) } ?? "no data"
+                s += "- \(st.criterion.summary): now \(now) → \(st.state == .broken ? "BROKEN" : st.state == .holding ? "holding" : "unknown")"
+                    + (st.criterion.note.isEmpty ? "" : " (\(st.criterion.note))") + "\n"
+            }
+        }
         s += "\n# Today (\(DateFormats.ymd.string(from: today.asOf)))\nPrice: \(String(format: "%.2f", today.price))\n"
         if let pr = progress {
             s += String(format: "Horizon elapsed: %.0f%%; return so far: %+.1f%%\n", pr.elapsed * 100, pr.returnSoFar)

@@ -95,6 +95,11 @@ public enum Report {
             s += list("Key drivers", p.keyDrivers) + list("Risks", p.risks) + list("What would invalidate it", p.invalidationSignals)
                 + list("Signposts", p.signposts) + list("Data gaps", p.dataGaps)
         }
+        if !h.killCriteria.isEmpty {
+            s += "## Kill criteria (I'm wrong if…)\n\n" + h.killCriteria.map { c in
+                "- \(c.summary)" + (c.note.isEmpty ? "" : ": \(c.note)")
+            }.joined(separator: "\n") + "\n\n"
+        }
         if let price = currentPrice, let prog = CheckInProgress(hypothesis: h, price: price, now: generated) {
             s += "## Where it stands (\(date(generated)))\n\n"
             s += "- Price \(f(price)) vs \(f(h.context.price)) then: \(f(prog.returnSoFar, 1))%\n"

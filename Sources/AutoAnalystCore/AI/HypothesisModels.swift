@@ -355,11 +355,14 @@ public struct SavedHypothesis: Codable, Hashable, Sendable, Identifiable {
     public var conversation: [ChatTurn]
     public var model: String
     public var checkIns: [CheckIn]
+    /// "I'm wrong if…" rules the monitor checks on every pass.
+    public var killCriteria: [KillCriterion]
 
     public init(id: UUID = UUID(), title: String, createdAt: Date = Date(), input: HypothesisInput,
                 context: CompanyContext, projection: Projection?, conversation: [ChatTurn], model: String,
-                checkIns: [CheckIn] = []) {
+                checkIns: [CheckIn] = [], killCriteria: [KillCriterion] = []) {
         self.checkIns = checkIns
+        self.killCriteria = killCriteria
         self.id = id
         self.title = title
         self.createdAt = createdAt
@@ -371,7 +374,7 @@ public struct SavedHypothesis: Codable, Hashable, Sendable, Identifiable {
     }
 
     enum CodingKeys: String, CodingKey {
-        case id, title, createdAt, input, context, projection, conversation, model, checkIns
+        case id, title, createdAt, input, context, projection, conversation, model, checkIns, killCriteria
     }
 
     public init(from decoder: Decoder) throws {
@@ -386,5 +389,6 @@ public struct SavedHypothesis: Codable, Hashable, Sendable, Identifiable {
         model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
         // Added after the first release: older journals have no check-ins.
         checkIns = try c.decodeIfPresent([CheckIn].self, forKey: .checkIns) ?? []
+        killCriteria = try c.decodeIfPresent([KillCriterion].self, forKey: .killCriteria) ?? []
     }
 }
