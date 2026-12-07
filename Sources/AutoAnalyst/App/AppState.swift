@@ -151,6 +151,11 @@ final class AppState {
     var insiderInfo: InsiderSyncInfo?
     private var insiderTask: Task<Void, Never>?
     var isInsiderSyncing: Bool { insiderTask != nil }
+    var shortStatus: String?
+    var shortMessage: String?
+    var shortInfo: ShortInterestSyncInfo?
+    private var shortTask: Task<Void, Never>?
+    var isShortSyncing: Bool { shortTask != nil }
     var isOwnershipSyncing: Bool { ownershipTask != nil }
 
     // MARK: Navigation
@@ -231,6 +236,7 @@ final class AppState {
         customMetrics = await store.load([CustomMetric].self, from: "custom-metrics.json") ?? []
         ownershipInfo = await store.load(OwnershipSyncInfo.self, from: StoreFiles.ownershipSync)
         insiderInfo = await store.load(InsiderSyncInfo.self, from: StoreFiles.insiderSync)
+        shortInfo = await store.load(ShortInterestSyncInfo.self, from: StoreFiles.shortInterestSync)
         let cache = responseCache
         Task.detached(priority: .background) { await cache.prune() }
         reloadUniverse()
@@ -353,6 +359,44 @@ final class AppState {
         edgarTask?.cancel()
         ownershipTask?.cancel()
         insiderTask?.cancel()
+        shortTask?.cancel()
+    }
+
+    /// Short interest % of float for every universe company from FINRA's latest report (no key needed).
+    func startShortInterestSync() {
+        guard shortTask == nil, !universe.isEmpty, !isDemo else { return }
+        let store = self.store, market = self.market
+        shortMessage = nil
+        shortStatus = "Short interest: finding FINRA's latest report…"
+        shortTask = Task { [weak self] in
+            do {
+                let finra = FINRAShortInterest()
+                guard let date = try await finra.settlementDates().first else { throw ProviderError.notFound("FINRA short interest dates") }
+                let records = try await finra.records(settlementDate: date) { [weak self] n in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isShortSyncing else { return }
+                        self.shortStatus = "Short interest: \(n.formatted()) records (\(date))…"
+                    }
+                }
+                // Read the universe now, so insider-ownership estimates from a Form 4 sync are used for float.
+                guard let current = self?.universe else { return }
+                let shares = try await Self.sharesOutstanding(for: current, store: store, market: market)
+                let pct = ShortInterestCalculator.percentOfFloat(records, universe: current, sharesOutstanding: shares)
+                guard let latest = self?.universe else { return }
+                let (updated, count) = ShortInterestCalculator.apply(pct, to: latest)
+                let info = ShortInterestSyncInfo(settlementDate: date, updated: count)
+                try? await store.save(updated, to: StoreFiles.universe)
+                try? await store.save(info, to: StoreFiles.shortInterestSync)
+                self?.universe = updated
+                self?.shortInfo = info
+                self?.shortMessage = "Short interest for \(count) of \(updated.count) companies (FINRA, settled \(date))."
+            } catch let e where e is CancellationError || Task.isCancelled {
+            } catch {
+                self?.shortMessage = error.localizedDescription
+            }
+            self?.shortTask = nil
+            self?.shortStatus = nil
+        }
     }
 
     /// Shares outstanding per universe ticker: profiles saved by the universe sync, then Finnhub for the rest.

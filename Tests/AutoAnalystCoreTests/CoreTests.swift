@@ -1486,7 +1486,7 @@ final class KillCriteriaTests: XCTestCase {
     func testMetricChoicesExcludePremiumParameters() {
         let choices = KillCriteria.metricChoices
         XCTAssertEqual(choices.first, KillCriterion.priceKey)
-        XCTAssertFalse(choices.contains(ParameterID.shortInterestPctFloat.rawValue))
+        XCTAssertFalse(choices.contains(ParameterID.projectedEPSGrowthNextFY.rawValue))
         XCTAssertTrue(choices.contains(ParameterID.grossMargin.rawValue))
     }
 
@@ -1832,5 +1832,64 @@ final class InsiderOwnershipTests: XCTestCase {
         let values = DemoProvider.universe().compactMap { $0.values[ParameterID.insiderOwnership.rawValue] }
         XCTAssertEqual(values.count, DemoProvider.universe().count)
         XCTAssertTrue(values.allSatisfy { (0...100).contains($0) })
+    }
+}
+
+final class ShortInterestTests: XCTestCase {
+    func testSettlementDatesNewestFirst() {
+        let json = #"{"availablePartitions":[{"partitions":["2026-10-30"]},{"partitions":["2026-11-13"]},{"partitions":["2018-01-12"]}]}"#
+        XCTAssertEqual(FINRAShortInterest.parseDates(Data(json.utf8)), ["2026-11-13", "2026-10-30", "2018-01-12"])
+        XCTAssertEqual(FINRAShortInterest.parseDates(Data("nope".utf8)), [])
+    }
+
+    func testPercentOfFloatUsesInsiderEstimateAndMatchesShareClassSpelling() throws {
+        let universe = [
+            UniverseEntry(ticker: "AAA", name: "A", values: [:]),
+            UniverseEntry(ticker: "BRK-B", name: "B", values: [ParameterID.insiderOwnership.rawValue: 20]),
+            UniverseEntry(ticker: "NOSHORT", name: "N", values: [:]),
+            UniverseEntry(ticker: "NOSHARES", name: "S", values: [:]),
+        ]
+        let records = [
+            ShortInterestRecord(symbolCode: "AAA", currentShortPositionQuantity: 5_000, daysToCoverQuantity: 2, settlementDate: "2026-11-13"),
+            ShortInterestRecord(symbolCode: "BRK.B", currentShortPositionQuantity: 8_000, daysToCoverQuantity: 1, settlementDate: "2026-11-13"),
+            ShortInterestRecord(symbolCode: "NOSHARES", currentShortPositionQuantity: 1, daysToCoverQuantity: 1, settlementDate: "2026-11-13"),
+            ShortInterestRecord(symbolCode: "XYZ", currentShortPositionQuantity: nil, daysToCoverQuantity: nil, settlementDate: nil),
+        ]
+        let pct = ShortInterestCalculator.percentOfFloat(records, universe: universe,
+                                                         sharesOutstanding: ["AAA": 100_000, "BRK-B": 100_000, "NOSHORT": 1_000])
+        XCTAssertEqual(try XCTUnwrap(pct["AAA"]), 5, accuracy: 1e-9)          // 5k / 100k
+        XCTAssertEqual(try XCTUnwrap(pct["BRK-B"]), 10, accuracy: 1e-9)       // 8k / (100k × 80%)
+        XCTAssertNil(pct["NOSHORT"])
+        XCTAssertNil(pct["NOSHARES"])
+        let (u, n) = ShortInterestCalculator.apply(pct, to: universe)
+        XCTAssertEqual(n, 2)
+        XCTAssertEqual(u[0].values[ParameterID.shortInterestPctFloat.rawValue], 5)
+    }
+
+    func testRecordsArePagedUntilAShortPage() async throws {
+        MockURLProtocol.reset()
+        defer { MockURLProtocol.reset() }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        func page(_ n: Int, from start: Int) -> MockURLProtocol.Canned {
+            let rows = (start..<start + n).map { #"{"symbolCode":"S\#($0)","currentShortPositionQuantity":\#($0),"daysToCoverQuantity":1,"settlementDate":"2026-11-13"}"# }
+            return NetworkTests.json("[" + rows.joined(separator: ",") + "]")
+        }
+        MockURLProtocol.route("api.finra.org/data", [page(5_000, from: 0), page(7, from: 5_000)])
+        let finra = FINRAShortInterest(session: URLSession(configuration: config), limiter: RateLimiter(maxRequests: 100, per: 1))
+        let records = try await finra.records(settlementDate: "2026-11-13")
+        XCTAssertEqual(records.count, 5_007)
+        XCTAssertEqual(records.last?.symbolCode, "S5006")
+        let bodies = MockURLProtocol.recordedBodies("api.finra.org/data").compactMap { try? JSONSerialization.jsonObject(with: $0) as? [String: Any] }
+        XCTAssertEqual(bodies.map { $0["offset"] as? Int }, [0, 5_000])
+        let filter = (bodies.first?["compareFilters"] as? [[String: Any]])?.first
+        XCTAssertEqual(filter?["fieldName"] as? String, "settlementDate")
+        XCTAssertEqual(filter?["fieldValue"] as? String, "2026-11-13")
+    }
+
+    func testShortInterestIsScreenableAndInDemoData() {
+        XCTAssertTrue(ParameterID.shortInterestPctFloat.definition.source.isScreenableNow)
+        XCTAssertEqual(DemoProvider.universe().compactMap { $0.values[ParameterID.shortInterestPctFloat.rawValue] }.count,
+                       DemoProvider.universe().count)
     }
 }

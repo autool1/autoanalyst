@@ -133,6 +133,7 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
             // Fictional insider stakes: mostly small, some founder-led companies with large ones.
             let s = seed(for: c.ticker)
             values[ParameterID.insiderOwnership.rawValue] = s % 7 == 0 ? 15 + Double(s % 30) : Double(s % 40) / 10
+            values[ParameterID.shortInterestPctFloat.rawValue] = s % 11 == 0 ? 12 + Double(s % 15) : 0.5 + Double(s % 60) / 10
             return UniverseEntry(ticker: c.ticker, name: c.name, sector: c.sector, country: "US",
                                  exchange: c.raw["marketCapitalization", default: 0] > 50_000 ? "NYSE" : "NASDAQ",
                                  values: values)

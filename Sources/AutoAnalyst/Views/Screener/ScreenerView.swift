@@ -140,6 +140,11 @@ struct ScreenerView: View {
                         ProgressView().controlSize(.small)
                         Text(Self.describe(phase)).font(.caption)
                     }
+                } else if let s = state.shortStatus {
+                    HStack(spacing: 6) {
+                        ProgressView().controlSize(.small)
+                        Text(s).font(.caption)
+                    }
                 } else if let s = state.insiderStatus {
                     HStack(spacing: 6) {
                         ProgressView().controlSize(.small)
@@ -152,6 +157,8 @@ struct ScreenerView: View {
                 } else if state.universe.isEmpty {
                     Text("Sync to download metrics for the largest US companies (free tier: ~30 companies/min).")
                         .font(.caption).foregroundStyle(.secondary)
+                } else if let m = state.shortMessage {
+                    Text(m).font(.caption).foregroundStyle(.secondary)
                 } else if let m = state.insiderMessage {
                     Text(m).font(.caption).foregroundStyle(.secondary)
                 } else if let m = state.ownershipMessage {
@@ -161,7 +168,7 @@ struct ScreenerView: View {
                 }
             }
             Spacer()
-            if state.isSyncing || state.isEdgarSyncing || state.isOwnershipSyncing || state.isInsiderSyncing {
+            if state.isSyncing || state.isEdgarSyncing || state.isOwnershipSyncing || state.isInsiderSyncing || state.isShortSyncing {
                 Button("Stop") { state.stopUniverseSync() }
             } else if !state.isDemo {
                 Menu {
@@ -171,11 +178,14 @@ struct ScreenerView: View {
                         .help("Downloads the SEC's quarterly 13F data set (~100 MB) and estimates the share of each company held by institutions.")
                     Button("Insider ownership (Form 4)") { state.startInsiderSync() }
                         .help("Downloads eight quarters of the SEC's Form 3/4/5 data sets (~70 MB) and estimates the share held by insiders.")
+                    Button("Short interest (FINRA)") { state.startShortInterestSync() }
+                        .help("Downloads FINRA's latest twice-monthly short interest report (no key needed). Run the Form 4 sync first for a better float estimate.")
                     Divider()
                     Text(state.ownershipInfo.map { "13F: holdings as of \($0.period), \($0.updated) companies" } ?? "13F: not run yet")
                     Text(state.insiderInfo.map { "Form 4: \($0.quarters.last ?? "")–\($0.quarters.first ?? ""), \($0.updated) companies" } ?? "Form 4: not run yet")
+                    Text(state.shortInfo.map { "Short interest: settled \($0.settlementDate), \($0.updated) companies" } ?? "Short interest: not run yet")
                 } label: {
-                    Label("SEC data", systemImage: "building.columns")
+                    Label("SEC & FINRA data", systemImage: "building.columns")
                 }
                 .fixedSize()
                 .disabled(state.universe.isEmpty)
@@ -260,6 +270,7 @@ struct AddCriterionMenu: View {
         case .edgar: return "needs EDGAR deep sync"
         case .thirteenF: return "needs 13F ownership sync"
         case .form4: return "needs Form 4 ownership sync"
+        case .finra: return "needs FINRA short interest sync"
         default: return ""
         }
     }

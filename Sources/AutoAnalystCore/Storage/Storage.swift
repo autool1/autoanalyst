@@ -74,6 +74,7 @@ public enum StoreFiles {
     public static let profileCache = "profile-cache.json"
     public static let ownershipSync = "ownership-sync.json"
     public static let insiderSync = "insider-sync.json"
+    public static let shortInterestSync = "short-interest-sync.json"
     public static let notes = "notes.json"
     public static let alerts = "alerts.json"
     public static let alertState = "alert-state.json"

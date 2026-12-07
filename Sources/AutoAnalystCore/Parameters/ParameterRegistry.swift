@@ -85,18 +85,20 @@ public enum ParameterSource: Sendable, Hashable {
     /// after an EDGAR deep sync.
     case edgar
     /// Only the SEC syncs compute these; company pages take them from the synced universe.
-    public var isFromSync: Bool { self == .thirteenF || self == .form4 }
+    public var isFromSync: Bool { self == .thirteenF || self == .form4 || self == .finra }
 
     /// Aggregated from every manager's 13F filing (SEC quarterly data set) by the ownership sync.
     case thirteenF
     /// Summed from insiders' Form 3/4/5 filings (SEC quarterly data sets) by the insider ownership sync.
     case form4
+    /// FINRA's consolidated short interest (twice a month), via the short interest sync.
+    case finra
     /// Needs a paid data plan (e.g. consensus estimates, short interest).
     case premium
 
     public var isScreenableNow: Bool {
         switch self {
-        case .finnhub, .derived, .edgar, .thirteenF, .form4: return true
+        case .finnhub, .derived, .edgar, .thirteenF, .form4, .finra: return true
         case .premium: return false
         }
     }
@@ -107,6 +109,7 @@ public enum ParameterSource: Sendable, Hashable {
         case .edgar: return "Calculated from SEC filings. Run \"EDGAR deep sync\" in Thesis Profiles to screen on it."
         case .thirteenF: return "Estimated from all managers' 13F filings. Run \"Institutional ownership (13F)\" in Thesis Profiles to screen on it."
         case .form4: return "Estimated from insiders' Form 3/4/5 filings over the last two years. Run \"Insider ownership (Form 4)\" in Thesis Profiles to screen on it."
+        case .finra: return "From FINRA's twice-monthly short interest report. Run \"Short interest (FINRA)\" in Thesis Profiles to screen on it."
         case .premium: return "Needs a paid data plan (e.g. Finnhub premium or FMP). Not available on the free tier."
         }
     }
@@ -358,7 +361,8 @@ public enum ParameterRegistry {
             return d("Insider ownership", .ownership, .percent, 0...100, 5...100, true,
                      "Share held by officers, directors and 10% owners, from their latest Form 3/4/5 holdings. An estimate: rare filers can be missed.", .form4)
         case .shortInterestPctFloat:
-            return d("Short interest % float", .ownership, .percent, 0...60, 0...10, nil, "", .premium)
+            return d("Short interest % float", .ownership, .percent, 0...60, 0...10, nil,
+                     "Shares sold short (FINRA, last settlement date) as % of float, estimated as shares outstanding minus insider holdings.", .finra)
         }
     }
 
