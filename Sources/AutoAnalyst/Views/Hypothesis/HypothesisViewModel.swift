@@ -67,7 +67,19 @@ final class HypothesisViewModel {
         return min(max(snapped, knob.range.lowerBound), knob.range.upperBound)
     }
 
+    /// Applies a scenario preset (from today's baselines) and adds its event tags.
+    func applyPreset(_ preset: MacroPreset) {
+        input.macro = preset.apply(to: input.macro)
+        for name in preset.tags where !input.tags.contains(where: { $0.name == name }) {
+            input.tags.append(EventTag(name: name))
+        }
+        appliedPreset = preset.name
+    }
+
+    var appliedPreset: String?
+
     func resetMacro() {
+        appliedPreset = nil
         for i in input.macro.indices {
             let knob = input.macro[i].knob
             input.macro[i].value = input.macro[i].baseline.map { Self.snap($0, knob) } ?? knob.fallbackValue

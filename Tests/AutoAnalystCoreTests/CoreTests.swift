@@ -189,6 +189,8 @@ final class ClaudeTests: XCTestCase {
         check(Projection.jsonSchema, path: "$")
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: Projection.jsonSchema))
         check(FilingSummary.jsonSchema, path: "summary")
+        check(ProfileBuilder.jsonSchema, path: "profile")
+        check(WatchlistScenarioResult.jsonSchema, path: "watchlist")
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: FilingSummary.jsonSchema))
     }
 
@@ -457,5 +459,63 @@ final class ValuationTests: XCTestCase {
         let condor = OptionStrategy.ironCondor.legs(spot: 100, years: 0.25, volatility: 0.3, rate: 0.04, dividendYield: 0)
         XCTAssertLessThan(Payoff.netDebit(condor), 0)   // credit strategy
         XCTAssertEqual(Payoff.breakevens(Payoff.curve(condor, around: 100)).count, 2)
+    }
+}
+
+final class ResearchAssistantTests: XCTestCase {
+    func testProfileDraftIsValidatedAndClamped() {
+        typealias C = ProfileDraft.DraftCriterion
+        let draft = ProfileDraft(
+            name: "Cheap growers", summary: "Growth at a fair price.",
+            criteria: [
+                C(parameter: "revenueGrowthYoY", lower: 15, upper: 9_999, weight: 9, mustHave: false, sectorRelative: false, why: "growth"),
+                C(parameter: "peTTM", lower: 30, upper: 5, weight: 3, mustHave: true, sectorRelative: false, why: "cheap"),
+                C(parameter: "peTTM", lower: 1, upper: 2, weight: 3, mustHave: false, sectorRelative: false, why: "dup"),
+                C(parameter: "evToEBITDA", lower: 0, upper: 30, weight: 2, mustHave: false, sectorRelative: true, why: "cheap vs peers"),
+                C(parameter: "institutionalOwnership", lower: 0, upper: 50, weight: 2, mustHave: false, sectorRelative: false, why: "premium"),
+                C(parameter: "notAParameter", lower: 0, upper: 1, weight: 2, mustHave: false, sectorRelative: false, why: "bogus"),
+            ],
+            sectors: ["Technology", "Made-up sector"], countries: ["US"], notScreenable: ["Great management"])
+        let p = ProfileBuilder.profile(from: draft, knownSectors: ["Technology", "Banking"], knownCountries: ["US"])
+        XCTAssertEqual(p.criteria.map(\.parameter), [.revenueGrowthYoY, .peTTM, .evToEBITDA])
+        let growth = p.criteria[0]
+        XCTAssertEqual(growth.weight, 5)
+        XCTAssertEqual(growth.upper, ParameterID.revenueGrowthYoY.definition.bounds.upperBound)
+        XCTAssertEqual(p.criteria[1].lower, 5)
+        XCTAssertEqual(p.criteria[1].upper, 30)
+        XCTAssertTrue(p.criteria[1].mustHave)
+        XCTAssertEqual(p.criteria[2].mode, .sectorPercentile)
+        XCTAssertEqual(p.filters.sectors, ["Technology"])
+        XCTAssertTrue(p.notes.contains("Great management"))
+    }
+
+    func testCatalogueExcludesPremiumAndAnalystData() {
+        let catalogue = ProfileBuilder.catalogue()
+        XCTAssertTrue(catalogue.contains("peTTM"))
+        XCTAssertFalse(catalogue.contains("institutionalOwnership"))
+        XCTAssertFalse(catalogue.lowercased().contains("recommendation"))
+    }
+
+    func testMacroPresetAppliesFromBaselineAndClamps() {
+        let macro = MacroKnob.allCases.map { MacroAssumption(knob: $0, value: $0.fallbackValue, baseline: $0 == .fedFunds ? 1.0 : nil) }
+        let recession = MacroPreset.all.first { $0.name == "Recession" }!
+        let out = recession.apply(to: macro)
+        let ff = out.first { $0.knob == .fedFunds }!
+        XCTAssertEqual(ff.value, MacroKnob.fedFunds.range.lowerBound)          // 1.0 − 2.5 clamps at 0
+        let hy = out.first { $0.knob == .highYieldSpread }!
+        XCTAssertEqual(hy.value, 7.5, accuracy: 1e-9)
+        let untouched = out.first { $0.knob == .gold }!
+        XCTAssertEqual(untouched.value, MacroKnob.gold.fallbackValue)
+        for a in out { XCTAssertTrue(a.knob.range.contains(a.value), "\(a.knob)") }
+    }
+
+    func testScenarioPromptListsCompaniesAndChanges() {
+        var input = HypothesisInput(thesis: "Rates fall fast.")
+        input.macro = [MacroAssumption(knob: .fedFunds, value: 2, baseline: 4.25)]
+        let briefs = [CompanyBrief(ticker: "AAA", name: "Alpha", sector: "Tech", price: 10, metrics: ["peTTM": 20])]
+        let prompt = ResearchAssistant.scenarioPrompt(input: input, companies: briefs)
+        XCTAssertTrue(prompt.contains("AAA — Alpha"))
+        XCTAssertTrue(prompt.contains("changed"))
+        XCTAssertTrue(prompt.contains("Rates fall fast."))
     }
 }

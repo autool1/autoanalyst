@@ -1,11 +1,13 @@
 import AutoAnalystCore
 import SwiftUI
 
+@MainActor
 struct ScreenerView: View {
     @Environment(AppState.self) private var state
     @State private var selectedID: UUID?
     @State private var renaming = false
     @State private var newName = ""
+    @State private var showingIdea = false
 
     private var index: Int? {
         guard !state.profiles.isEmpty else { return nil }
@@ -38,6 +40,12 @@ struct ScreenerView: View {
         }
         .navigationTitle("Thesis Profiles")
         .onChange(of: state.profiles) { state.saveProfiles() }
+        .sheet(isPresented: $showingIdea) {
+            IdeaToProfileSheet { profile in
+                state.profiles.append(profile)
+                selectedID = profile.id
+            }
+        }
         .alert("Rename profile", isPresented: $renaming) {
             TextField("Name", text: $newName)
             Button("Save") { if let i = index, !newName.isEmpty { state.profiles[i].name = newName } }
@@ -51,6 +59,12 @@ struct ScreenerView: View {
                 ForEach(state.profiles) { Text($0.name).tag(Optional($0.id)) }
             }
             .labelsHidden()
+            Button {
+                showingIdea = true
+            } label: {
+                Label("From an idea…", systemImage: "sparkles")
+            }
+            .help("Describe what you're looking for in plain English and Claude sets up the sliders.")
             Menu {
                 Button("New empty profile") {
                     let p = ThesisProfile(name: "New profile")
@@ -128,6 +142,7 @@ struct ScreenerView: View {
 
 // MARK: - Editor
 
+@MainActor
 struct ProfileEditor: View {
     @Environment(AppState.self) private var state
     @Binding var profile: ThesisProfile
@@ -163,6 +178,7 @@ struct ProfileEditor: View {
     }
 }
 
+@MainActor
 struct AddCriterionMenu: View {
     let existing: Set<ParameterID>
     let add: (ParameterID) -> Void
@@ -196,6 +212,7 @@ struct AddCriterionMenu: View {
     }
 }
 
+@MainActor
 struct CriterionRow: View {
     @Binding var criterion: Criterion
     let remove: () -> Void
@@ -250,6 +267,7 @@ struct CriterionRow: View {
     }
 }
 
+@MainActor
 struct FiltersEditor: View {
     @Binding var filters: CategoricalFilters
     let universe: [UniverseEntry]
@@ -296,6 +314,7 @@ struct FiltersEditor: View {
 
 // MARK: - Results
 
+@MainActor
 struct ResultsList: View {
     @Environment(AppState.self) private var state
     let profile: ThesisProfile
@@ -354,6 +373,7 @@ struct ResultsList: View {
     }
 }
 
+@MainActor
 struct ResultRow: View {
     let rank: Int
     let result: ScreenResult
@@ -385,6 +405,7 @@ struct ResultRow: View {
     }
 }
 
+@MainActor
 struct FitBar: View {
     let score: Double
     let coverage: Double

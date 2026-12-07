@@ -2,6 +2,7 @@ import AutoAnalystCore
 import Charts
 import SwiftUI
 
+@MainActor
 struct ProjectionPane: View {
     @Environment(AppState.self) private var state
     @Bindable var model: HypothesisViewModel
@@ -84,6 +85,7 @@ struct ProjectionPane: View {
     }
 }
 
+@MainActor
 struct ProjectionView: View {
     let projection: Projection
     let warnings: [String]
@@ -157,6 +159,7 @@ struct ProjectionView: View {
     }
 }
 
+@MainActor
 struct ScenarioCard: View {
     let scenario: Scenario
     let current: Double
@@ -198,6 +201,7 @@ struct ScenarioCard: View {
 }
 
 /// Bear–bull band with each scenario's path from today's price (geometric interpolation).
+@MainActor
 struct FanChart: View {
     let projection: Projection
 

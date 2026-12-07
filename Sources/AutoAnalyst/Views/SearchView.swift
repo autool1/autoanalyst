@@ -1,6 +1,7 @@
 import AutoAnalystCore
 import SwiftUI
 
+@MainActor
 struct SearchView: View {
     @Environment(AppState.self) private var state
     @State private var query = ""
@@ -78,6 +79,7 @@ struct SearchView: View {
     }
 }
 
+@MainActor
 struct WatchlistView: View {
     @Environment(AppState.self) private var state
     @State private var quotes: [String: Quote] = [:]

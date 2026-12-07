@@ -3,6 +3,7 @@ import SwiftUI
 
 // MARK: - Thesis journal
 
+@MainActor
 struct JournalView: View {
     @Environment(AppState.self) private var state
     @State private var prices: [String: Double] = [:]
@@ -43,6 +44,7 @@ struct JournalView: View {
     }
 }
 
+@MainActor
 struct JournalRow: View {
     let hypothesis: SavedHypothesis
     let currentPrice: Double?
@@ -76,6 +78,7 @@ struct JournalRow: View {
 
 // MARK: - Settings
 
+@MainActor
 struct SettingsView: View {
     @Environment(AppState.self) private var state
 
@@ -90,6 +93,7 @@ struct SettingsView: View {
     }
 }
 
+@MainActor
 struct DataSourcesSettings: View {
     @Environment(AppState.self) private var state
 
@@ -128,6 +132,7 @@ struct DataSourcesSettings: View {
     }
 }
 
+@MainActor
 struct ClaudeSettings: View {
     @Environment(AppState.self) private var state
 
@@ -160,6 +165,7 @@ struct ClaudeSettings: View {
     }
 }
 
+@MainActor
 struct SecretField: View {
     @Environment(AppState.self) private var state
     let key: SecretKey

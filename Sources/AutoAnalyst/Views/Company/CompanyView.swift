@@ -2,6 +2,7 @@ import AutoAnalystCore
 import Charts
 import SwiftUI
 
+@MainActor
 struct CompanyView: View {
     @Environment(AppState.self) private var state
     @State private var model: CompanyViewModel
@@ -99,6 +100,7 @@ struct CompanyView: View {
 
 // MARK: - Chart
 
+@MainActor
 struct PriceChartCard: View {
     @Environment(AppState.self) private var state
     @Bindable var model: CompanyViewModel
@@ -142,6 +144,7 @@ struct PriceChartCard: View {
 
 // MARK: - Overview: key stats + profile fit
 
+@MainActor
 struct OverviewSection: View {
     @Environment(AppState.self) private var state
     let model: CompanyViewModel
@@ -206,6 +209,7 @@ struct OverviewSection: View {
     }
 }
 
+@MainActor
 struct FitRow: View {
     let detail: CriterionResult
     let criterion: Criterion?
@@ -231,6 +235,7 @@ struct FitRow: View {
     }
 }
 
+@MainActor
 struct KeyStatsGrid: View {
     @Environment(AppState.self) private var state
     let values: [String: Double]

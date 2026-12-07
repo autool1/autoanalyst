@@ -3,6 +3,7 @@ import Charts
 import SwiftUI
 
 /// DCF with reverse DCF and sensitivity, plus a Black–Scholes options calculator with strategy payoffs.
+@MainActor
 struct ValuationView: View {
     @Environment(AppState.self) private var state
     let company: CompanyViewModel
@@ -27,6 +28,7 @@ struct ValuationView: View {
 
 // MARK: - DCF
 
+@MainActor
 private struct DCFCard: View {
     @Bindable var model: ValuationModel
     let price: Double?
@@ -176,6 +178,7 @@ private struct DCFCard: View {
 
 // MARK: - Options
 
+@MainActor
 private struct OptionsCard: View {
     @Bindable var model: ValuationModel
     let spot: Double?
@@ -270,6 +273,7 @@ private struct OptionsCard: View {
     }
 }
 
+@MainActor
 private struct StrategySection: View {
     @Bindable var model: ValuationModel
     let spot: Double

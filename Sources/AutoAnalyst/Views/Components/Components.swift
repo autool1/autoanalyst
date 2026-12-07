@@ -4,6 +4,7 @@ import SwiftUI
 // MARK: - Two-thumb range slider
 
 /// A horizontal slider with two thumbs. Values snap to `step`.
+@MainActor
 struct RangeSlider: View {
     @Binding var lower: Double
     @Binding var upper: Double
@@ -92,6 +93,7 @@ struct FlowLayout: Layout {
     }
 }
 
+@MainActor
 struct Chip: View {
     let text: String
     var selected = false
@@ -111,6 +113,7 @@ struct Chip: View {
 
 // MARK: - Small building blocks
 
+@MainActor
 struct StatTile: View {
     let title: String
     let value: String
@@ -129,6 +132,7 @@ struct StatTile: View {
     }
 }
 
+@MainActor
 struct SectionCard<Content: View>: View {
     let title: String
     var subtitle: String? = nil
@@ -148,6 +152,7 @@ struct SectionCard<Content: View>: View {
     }
 }
 
+@MainActor
 struct DisclaimerBanner: View {
     var body: some View {
         Label("Research and education only. Not financial advice. Projections are hypothetical and can be wrong.",
@@ -160,6 +165,7 @@ struct DisclaimerBanner: View {
     }
 }
 
+@MainActor
 struct LoadingOrError<T, Content: View>: View {
     let state: Loadable<T>
     @ViewBuilder var content: (T) -> Content

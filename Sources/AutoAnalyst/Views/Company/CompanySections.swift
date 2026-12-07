@@ -4,6 +4,7 @@ import SwiftUI
 
 // MARK: - Financials
 
+@MainActor
 struct FinancialsSection: View {
     let model: CompanyViewModel
 
@@ -90,6 +91,7 @@ struct FinancialsSection: View {
 
 // MARK: - Analysts (display-only)
 
+@MainActor
 struct AnalystSection: View {
     let model: CompanyViewModel
 
@@ -224,6 +226,7 @@ struct AnalystSection: View {
 
 // MARK: - News
 
+@MainActor
 struct NewsSection: View {
     let model: CompanyViewModel
 
@@ -257,6 +260,7 @@ struct NewsSection: View {
 
 // MARK: - Filings & press releases
 
+@MainActor
 struct FilingsSection: View {
     let model: CompanyViewModel
     var onRead: ((Filing) -> Void)? = nil
@@ -297,6 +301,7 @@ struct FilingsSection: View {
 
 // MARK: - Ownership
 
+@MainActor
 struct OwnershipSection: View {
     let model: CompanyViewModel
 
@@ -345,6 +350,7 @@ struct OwnershipSection: View {
 
 // MARK: - Peers
 
+@MainActor
 struct PeersSection: View {
     @Environment(AppState.self) private var state
     let model: CompanyViewModel

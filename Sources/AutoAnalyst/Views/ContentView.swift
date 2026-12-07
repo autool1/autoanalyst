@@ -1,6 +1,7 @@
 import AutoAnalystCore
 import SwiftUI
 
+@MainActor
 struct ContentView: View {
     @Environment(AppState.self) private var state
 
@@ -44,6 +45,7 @@ struct ContentView: View {
 }
 
 /// Bottom-of-sidebar indicator: demo vs live data, with a link to Settings.
+@MainActor
 struct DataSourceBadge: View {
     @Environment(AppState.self) private var state
 

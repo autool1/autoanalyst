@@ -119,6 +119,10 @@ final class AppState {
         HypothesisEngine(client: AnthropicClient(apiKey: secrets.get(.anthropic) ?? "", model: claudeModel, effort: claudeEffort))
     }
 
+    func researchAssistant() -> ResearchAssistant {
+        ResearchAssistant(client: AnthropicClient(apiKey: secrets.get(.anthropic) ?? "", model: claudeModel, effort: claudeEffort))
+    }
+
     func filingAnalyst() -> FilingAnalyst {
         FilingAnalyst(client: AnthropicClient(apiKey: secrets.get(.anthropic) ?? "", model: claudeModel, effort: claudeEffort))
     }

@@ -1,6 +1,7 @@
 import AutoAnalystCore
 import SwiftUI
 
+@MainActor
 struct HypothesisView: View {
     @Environment(AppState.self) private var state
 
@@ -42,6 +43,7 @@ struct HypothesisView: View {
 
 }
 
+@MainActor
 struct ThesisEditor: View {
     @Bindable var model: HypothesisViewModel
 
@@ -67,9 +69,11 @@ struct ThesisEditor: View {
     }
 }
 
+@MainActor
 struct RunBar: View {
     @Environment(AppState.self) private var state
     let model: HypothesisViewModel
+    @State private var showingWatchlist = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -87,6 +91,13 @@ struct RunBar: View {
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return, modifiers: .command)
                     .disabled(model.input.ticker.isEmpty)
+                    Button {
+                        showingWatchlist = true
+                    } label: {
+                        Label("Run across watchlist", systemImage: "list.bullet.rectangle")
+                    }
+                    .disabled(state.watchlist.isEmpty)
+                    .help(state.watchlist.isEmpty ? "Add companies to your watchlist first." : "Compare how this macro scenario affects every watchlist company.")
                 }
                 Spacer()
             }
@@ -98,11 +109,15 @@ struct RunBar: View {
                 Label(e, systemImage: "exclamationmark.triangle").font(.caption).foregroundStyle(.red)
             }
         }
+        .sheet(isPresented: $showingWatchlist) {
+            WatchlistScenarioSheet(input: model.input)
+        }
     }
 }
 
 // MARK: - Company picker
 
+@MainActor
 struct CompanyPickerField: View {
     @Environment(AppState.self) private var state
     @Binding var ticker: String
@@ -153,6 +168,7 @@ struct CompanyPickerField: View {
 
 // MARK: - Macro sliders
 
+@MainActor
 struct MacroSlidersView: View {
     @Bindable var model: HypothesisViewModel
 
@@ -161,6 +177,19 @@ struct MacroSlidersView: View {
             HStack {
                 Text(model.baselinesLoaded ? "Baselines loaded" : "Loading today's values…").font(.caption).foregroundStyle(.secondary)
                 Spacer()
+                Menu(model.appliedPreset.map { "Scenario: \($0)" } ?? "Scenario presets") {
+                    ForEach(MacroPreset.all) { preset in
+                        Button {
+                            model.applyPreset(preset)
+                        } label: {
+                            Text(preset.name)
+                            Text(preset.description)
+                        }
+                    }
+                }
+                .font(.caption)
+                .fixedSize()
+                .help("Sets the sliders relative to today's values. You can fine-tune afterwards.")
                 Button("Reset to today") { model.resetMacro() }.font(.caption)
             }
             ForEach(MacroKnob.Category.allCases, id: \.self) { category in
@@ -185,6 +214,7 @@ struct MacroSlidersView: View {
     }
 }
 
+@MainActor
 struct MacroSliderRow: View {
     @Binding var assumption: MacroAssumption
 
@@ -219,6 +249,7 @@ struct MacroSliderRow: View {
 
 // MARK: - Event tags
 
+@MainActor
 struct EventTagsView: View {
     @Binding var tags: [EventTag]
     @State private var custom = ""
@@ -264,6 +295,7 @@ struct EventTagsView: View {
 
 // MARK: - Overrides
 
+@MainActor
 struct OverridesView: View {
     @Binding var overrides: CompanyOverrides
     @State private var expanded = false

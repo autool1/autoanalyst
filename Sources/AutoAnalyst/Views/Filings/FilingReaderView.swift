@@ -4,6 +4,7 @@ import SwiftUI
 
 /// Reads a 10-K / 10-Q / 8-K: the reported numbers with their history and sector context, the
 /// document text by section, and Claude explanations, Q&A and a summary.
+@MainActor
 struct FilingReaderView: View {
     @Environment(AppState.self) private var state
     let company: CompanyViewModel
@@ -175,6 +176,7 @@ struct FilingReaderView: View {
 
 // MARK: - Pieces
 
+@MainActor
 private struct NumberRow: View {
     let item: FilingLineItem
     let context: NumberContext?
@@ -232,6 +234,7 @@ private struct NumberRow: View {
     }
 }
 
+@MainActor
 private struct HistoryChart: View {
     let item: FilingLineItem
 
@@ -254,6 +257,7 @@ private struct HistoryChart: View {
     }
 }
 
+@MainActor
 private struct SectionTextView: View {
     let section: FilingSection
     @State private var showAll = false
@@ -273,6 +277,7 @@ private struct SectionTextView: View {
     }
 }
 
+@MainActor
 private struct SummaryView: View {
     let summary: FilingSummary
 
@@ -322,6 +327,7 @@ private struct SummaryView: View {
 }
 
 /// Renders Claude's markdown paragraph by paragraph (inline styles via AttributedString).
+@MainActor
 struct MarkdownText: View {
     let text: String
     init(_ text: String) { self.text = text }
