@@ -716,3 +716,56 @@ final class ResearchAgentTests: XCTestCase {
         XCTAssertNotNil(blocks[1]["input"] as? [String: Any])
     }
 }
+
+final class RiskDiffTests: XCTestCase {
+    func filing(_ id: String, _ daysAgo: Double) -> Filing {
+        Filing(accessionNumber: id, form: "10-K", filedAt: Date().addingTimeInterval(-daysAgo * 86_400), reportDate: nil,
+               description: nil, items: nil, documentURL: nil, indexURL: nil)
+    }
+
+    func testDiffClassifiesParagraphs() {
+        let old = """
+        We depend on a small number of customers for a large share of our revenue, and losing one could hurt results.
+        Our international operations expose us to currency fluctuations, trade restrictions and political instability.
+        We may not be able to protect our intellectual property, and competitors could copy our products and technology.
+        Page 12
+        """
+        let new = """
+        We depend on a small number of customers for a large share of our revenue, and losing one could hurt results.
+        Our international operations expose us to currency fluctuations, new tariffs, trade restrictions and political instability.
+        We are subject to a pending class action alleging our disclosures were misleading, which could result in material damages.
+        """
+        let d = RiskFactorDiffer.diff(old: old, new: new, oldFiling: filing("a", 400), newFiling: filing("b", 30))
+        XCTAssertEqual(d.unchangedCount, 1)
+        XCTAssertEqual(d.modified.count, 1)
+        XCTAssertEqual(d.added.count, 1)
+        XCTAssertTrue(d.added[0].contains("class action"))
+        XCTAssertEqual(d.removed.count, 1)
+        XCTAssertTrue(d.removed[0].contains("intellectual property"))
+        XCTAssertTrue(d.modified[0].words.contains(.added("tariffs,")))
+        XCTAssertFalse(d.modified[0].words.contains { if case .removed = $0 { return true }; return false })
+    }
+
+    func testWordDiffRoundTrips() {
+        let changes = RiskFactorDiffer.wordDiff("the quick brown fox", "the slow brown fox jumps")
+        let rebuiltNew = changes.compactMap { c -> String? in
+            switch c { case .same(let w), .added(let w): return w; case .removed: return nil }
+        }.joined(separator: " ")
+        let rebuiltOld = changes.compactMap { c -> String? in
+            switch c { case .same(let w), .removed(let w): return w; case .added: return nil }
+        }.joined(separator: " ")
+        XCTAssertEqual(rebuiltNew, "the slow brown fox jumps")
+        XCTAssertEqual(rebuiltOld, "the quick brown fox")
+    }
+
+    func testDemoRiskDiffLoads() async throws {
+        let demo = DemoProvider()
+        let ticker = DemoProvider.universe()[0].ticker
+        let d = try await RiskFactorDiffer.load(provider: demo, ticker: ticker)
+        XCTAssertLessThan(d.oldFiling.filedAt, d.newFiling.filedAt)
+        XCTAssertFalse(d.added.isEmpty)
+        XCTAssertTrue(d.added.contains { $0.contains("AI tools") } || d.modified.contains { $0.new.contains("AI tools") })
+        let prompt = RiskDiffReview.prompt(company: "Demo", diff: d)
+        XCTAssertTrue(prompt.contains("Added paragraphs"))
+    }
+}

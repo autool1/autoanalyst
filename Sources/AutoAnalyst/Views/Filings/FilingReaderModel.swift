@@ -34,6 +34,12 @@ final class FilingReaderModel {
     var askError: String?
     var usage: String?
 
+    // Risk-factor diff (two latest 10-Ks)
+    var riskDiff: Loadable<RiskDiff> = .idle
+    var riskReview: RiskDiffReview?
+    var riskReviewing = false
+    var riskError: String?
+
     private var loadTask: Task<Void, Never>?
     private var claudeTask: Task<Void, Never>?
 
@@ -199,6 +205,37 @@ final class FilingReaderModel {
             }
             thinkingText = ""
             summaryRunning = false
+        }
+    }
+
+    func loadRiskDiff(state: AppState) {
+        if case .loading = riskDiff { return }
+        riskDiff = .loading
+        let provider = state.filings, t = ticker
+        Task {
+            riskDiff = await Self.capture { try await RiskFactorDiffer.load(provider: provider, ticker: t) }
+        }
+    }
+
+    func reviewRiskDiff(state: AppState, company: String) {
+        guard let diff = riskDiff.value else { return }
+        let client = AnthropicClient(apiKey: state.secrets.get(.anthropic) ?? "", model: state.claudeModel, effort: state.claudeEffort)
+        riskReviewing = true
+        riskError = nil
+        Task {
+            do {
+                var finalResponse: AnthropicClient.ClaudeResponse?
+                for try await event in client.stream(system: RiskDiffReview.systemPrompt,
+                                                     messages: [.init(role: "user", content: RiskDiffReview.prompt(company: company, diff: diff))],
+                                                     schema: RiskDiffReview.jsonSchema, maxTokens: 16_000) {
+                    if case .done(let r) = event { finalResponse = r }
+                }
+                guard let r = finalResponse else { throw AnthropicClient.ClaudeError.api("Stream ended early.") }
+                riskReview = try ResearchAssistant.decode(RiskDiffReview.self, from: r.text)
+            } catch {
+                riskError = error.localizedDescription
+            }
+            riskReviewing = false
         }
     }
 

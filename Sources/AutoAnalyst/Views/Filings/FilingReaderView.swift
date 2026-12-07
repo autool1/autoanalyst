@@ -9,6 +9,12 @@ struct FilingReaderView: View {
     @Environment(AppState.self) private var state
     let company: CompanyViewModel
     @State private var question = ""
+    @State private var mode: Mode = .read
+
+    enum Mode: String, CaseIterable, Identifiable {
+        case read = "Read a filing", risks = "Risk-factor changes"
+        var id: String { rawValue }
+    }
 
     private var reader: FilingReaderModel { company.reader }
 
@@ -18,6 +24,20 @@ struct FilingReaderView: View {
     }
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Picker("Mode", selection: $mode) { ForEach(Mode.allCases) { Text($0.rawValue).tag($0) } }
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
+            if mode == .risks {
+                RiskDiffSection(reader: reader, company: companyName)
+            } else {
+                readMode
+            }
+        }
+        .onAppear { selectDefault() }
+        .onChange(of: company.filings.value?.count) { _, _ in selectDefault() }
+    }
+
+    private var readMode: some View {
         VStack(alignment: .leading, spacing: 14) {
             LoadingOrError(state: company.filings) { filings in
                 let readable = filings.filter(FilingReaderModel.isReadable)
@@ -33,8 +53,6 @@ struct FilingReaderView: View {
                 }
             }
         }
-        .onAppear { selectDefault() }
-        .onChange(of: company.filings.value?.count) { _, _ in selectDefault() }
     }
 
     private func selectDefault() {
@@ -354,5 +372,138 @@ struct MarkdownText: View {
 
     private func inline(_ s: String) -> AttributedString {
         (try? AttributedString(markdown: s, options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace))) ?? AttributedString(s)
+    }
+}
+
+// MARK: - Risk-factor changes
+
+@MainActor
+private struct RiskDiffSection: View {
+    @Environment(AppState.self) private var state
+    let reader: FilingReaderModel
+    let company: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            switch reader.riskDiff {
+            case .idle:
+                SectionCard(title: "Risk-factor changes", subtitle: "Compares Item 1A of the two most recent 10-Ks paragraph by paragraph.") {
+                    Button("Compare the last two annual reports") { reader.loadRiskDiff(state: state) }
+                }
+            case .loading:
+                ProgressView("Fetching both annual reports…").frame(maxWidth: .infinity, minHeight: 80)
+            case .failed(let m):
+                Label(m, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                Button("Try again") { reader.riskDiff = .idle; reader.loadRiskDiff(state: state) }
+            case .loaded(let diff):
+                summary(diff)
+                reviewCard(diff)
+                if !diff.added.isEmpty {
+                    SectionCard(title: "New paragraphs (\(diff.added.count))") {
+                        ForEach(diff.added, id: \.self) { p in
+                            Text(p).font(.callout).padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.green.opacity(0.08), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+                if !diff.modified.isEmpty {
+                    SectionCard(title: "Reworded paragraphs (\(diff.modified.count))", subtitle: "Most changed first. Green = added words, red = removed.") {
+                        ForEach(diff.modified.prefix(60)) { m in
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(String(format: "%.0f%% similar", m.similarity * 100)).font(.caption2).foregroundStyle(.secondary)
+                                Text(Self.render(m.words)).font(.callout)
+                            }
+                            .padding(8)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .background(Color.secondary.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+                if !diff.removed.isEmpty {
+                    SectionCard(title: "Removed paragraphs (\(diff.removed.count))") {
+                        ForEach(diff.removed, id: \.self) { p in
+                            Text(p).font(.callout).strikethrough(color: .red.opacity(0.6)).foregroundStyle(.secondary).padding(8)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .background(Color.red.opacity(0.06), in: RoundedRectangle(cornerRadius: 6))
+                        }
+                    }
+                }
+            }
+        }
+        .textSelection(.enabled)
+    }
+
+    private func summary(_ diff: RiskDiff) -> some View {
+        SectionCard(title: "Risk factors: \(Fmt.date(diff.oldFiling.filedAt)) → \(Fmt.date(diff.newFiling.filedAt))",
+                    subtitle: "Paragraph-level comparison of Item 1A. Most edits are boilerplate; the review below picks out what matters.") {
+            HStack(spacing: 12) {
+                StatTile(title: "New", value: "\(diff.added.count)", tint: .green)
+                StatTile(title: "Removed", value: "\(diff.removed.count)", tint: .red)
+                StatTile(title: "Reworded", value: "\(diff.modified.count)", tint: .orange)
+                StatTile(title: "Unchanged", value: "\(diff.unchangedCount)")
+                StatTile(title: "Length (words)", value: "\(diff.oldWordCount) → \(diff.newWordCount)")
+            }
+        }
+    }
+
+    @ViewBuilder private func reviewCard(_ diff: RiskDiff) -> some View {
+        SectionCard(title: "What changed, and does it matter?") {
+            if let r = reader.riskReview {
+                Text(r.summary).font(.callout)
+                Text("Overall: \(r.overallDirection)").font(.caption.weight(.semibold))
+                ForEach(r.mostSignificant, id: \.self) { c in
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack {
+                            Text(c.kind.uppercased()).font(.caption2.weight(.bold)).padding(.horizontal, 5).padding(.vertical, 1)
+                                .background(kindColor(c.kind).opacity(0.18), in: Capsule()).foregroundStyle(kindColor(c.kind))
+                            Text(c.category).font(.caption).foregroundStyle(.secondary)
+                        }
+                        Text(c.change).font(.callout.weight(.medium))
+                        Text(c.whyItMatters).font(.callout).foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 3)
+                }
+                if !r.boilerplateNote.isEmpty { Text(r.boilerplateNote).font(.caption).foregroundStyle(.secondary) }
+            } else if reader.riskReviewing {
+                HStack { ProgressView().controlSize(.small); Text("Claude is reading the changes…").font(.callout) }
+            } else {
+                Button {
+                    reader.reviewRiskDiff(state: state, company: company)
+                } label: { Label("Review with Claude", systemImage: "sparkles") }
+                    .disabled(!state.hasAnthropicKey || (diff.added.isEmpty && diff.removed.isEmpty && diff.modified.isEmpty))
+                if !state.hasAnthropicKey { Text("Add an Anthropic API key in Settings.").font(.caption).foregroundStyle(.secondary) }
+            }
+            if let e = reader.riskError { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+        }
+    }
+
+    private func kindColor(_ kind: String) -> Color {
+        switch kind {
+        case "new", "expanded": return .orange
+        case "softened": return .blue
+        default: return .secondary
+        }
+    }
+
+    static func render(_ words: [RiskDiff.WordChange]) -> AttributedString {
+        var out = AttributedString()
+        for w in words {
+            var piece: AttributedString
+            switch w {
+            case .same(let s):
+                piece = AttributedString(s + " ")
+            case .added(let s):
+                piece = AttributedString(s + " ")
+                piece.swiftUI.foregroundColor = Color.green
+                piece.swiftUI.backgroundColor = Color.green.opacity(0.12)
+            case .removed(let s):
+                piece = AttributedString(s + " ")
+                piece.swiftUI.foregroundColor = Color.red
+                piece.swiftUI.strikethroughStyle = Text.LineStyle(pattern: .solid, color: .red)
+            }
+            out += piece
+        }
+        return out
     }
 }

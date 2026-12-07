@@ -247,7 +247,8 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
         let forms: [(String, String?, String)] = [("8-K", "2.02,9.01", "Results of operations"), ("10-Q", nil, "Quarterly report"),
                                                   ("4", nil, "Statement of changes in beneficial ownership"),
                                                   ("SC 13G/A", nil, "Beneficial ownership >5%"), ("8-K", "7.01", "Regulation FD disclosure"),
-                                                  ("10-K", nil, "Annual report"), ("DEF 14A", nil, "Proxy statement")]
+                                                  ("10-K", nil, "Annual report"), ("DEF 14A", nil, "Proxy statement"),
+                                                  ("10-K", nil, "Annual report (prior year)")]
         return forms.enumerated().map { i, f in
             Filing(accessionNumber: "0000000000-26-\(String(format: "%06d", i))", form: f.0,
                    filedAt: Date().addingTimeInterval(Double(-i) * 86_400 * 18),
@@ -329,11 +330,18 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
         Operating income increased as a result of the factors above. Our effective tax rate was broadly unchanged.
         Liquidity and capital resources. Cash provided by operating activities was strong and funded capital expenditures for new manufacturing capacity, our quarterly dividend and share repurchases under the existing authorisation. We believe our cash and cash equivalents, together with available borrowing capacity, are sufficient to meet our needs for at least the next twelve months. Long-term debt was unchanged; our notes mature between 2029 and 2034.
         """
-        let risks = """
+        // The prior-year 10-K (last in the demo list) has an older version of the risk factors, so the diff has something to show.
+        let isPriorYear = filing.accessionNumber.hasSuffix("000007")
+        let risks = isPriorYear ? """
+        Our results depend on demand in a small number of end markets; a slowdown in those markets could reduce revenue.
+        We rely on a limited number of suppliers for certain components, and supply disruptions could hurt our results.
+        Changes in interest rates and foreign exchange rates may affect our financial results and the value of our investments.
+        Our historical growth rates may not be sustainable, and we may not be able to manage our expansion into new regions effectively.
+        """ : """
         Our results depend on demand in a small number of end markets; a slowdown in those markets could reduce revenue.
         We rely on a limited number of suppliers for certain components, and supply disruptions or cost increases could hurt our gross margin.
         Changes in interest rates and foreign exchange rates may affect our financial results and the value of our investments.
-        New: we are increasing our use of AI tools in product development and customer support, which introduces regulatory, security and reputational risks.
+        We are increasing our use of AI tools in product development and customer support, which introduces regulatory, security and reputational risks.
         """
         if filing.form.uppercased().hasPrefix("10-") {
             let is10Q = filing.form.uppercased().hasPrefix("10-Q")
