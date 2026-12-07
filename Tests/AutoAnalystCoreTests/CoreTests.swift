@@ -1069,3 +1069,41 @@ final class Funds13FTests: XCTestCase {
         XCTAssertEqual(EdgarProvider.informationTableName(fromIndex: index), "46994.xml")
     }
 }
+
+final class PortfolioTests: XCTestCase {
+    func bars(_ closes: [Double]) -> [PriceBar] {
+        closes.enumerated().map { i, c in PriceBar(date: Date(timeIntervalSince1970: Double(i) * 86_400), open: c, high: c, low: c, close: c, volume: 0) }
+    }
+
+    func testWeightsRiskAndCorrelation() throws {
+        let p = PaperPortfolio(positions: [PaperPosition(ticker: "AAA", shares: 10, cost: 50), PaperPosition(ticker: "BBB", shares: 20)], cash: 1_000)
+        var a: [Double] = [100], b: [Double] = [50]
+        for i in 1..<60 {
+            let r = (i % 2 == 0 ? 0.01 : -0.008)
+            a.append(a.last! * (1 + r))
+            b.append(b.last! * (1 + 2 * r))                  // perfectly correlated, twice as volatile
+        }
+        let analytics = PortfolioAnalyzer.analyze(p, prices: ["AAA": 100, "BBB": 50], universe: [],
+                                                  metrics: ["AAA": ["peTTM": 20, "beta": 1.0], "BBB": ["peTTM": 10, "beta": 2.0]],
+                                                  names: [:], sectors: ["AAA": "Tech", "BBB": "Energy"],
+                                                  history: ["AAA": bars(a), "BBB": bars(b)])
+        XCTAssertEqual(analytics.totalValue, 3_000, accuracy: 1e-9)
+        XCTAssertEqual(analytics.holdings.first { $0.ticker == "AAA" }?.weight ?? 0, 100 / 3, accuracy: 1e-9)
+        XCTAssertEqual(analytics.holdings.first { $0.ticker == "AAA" }?.pnlPercent ?? 0, 100, accuracy: 1e-9)
+        XCTAssertEqual(analytics.sectors.first { $0.label == "Cash" }?.weight ?? 0, 100 / 3, accuracy: 1e-9)
+        XCTAssertEqual(analytics.weightedBeta ?? 0, 1.5, accuracy: 1e-9)
+        XCTAssertEqual(analytics.weightedPE ?? 0, 1 / ((1.0 / 20 + 1.0 / 10) / 2), accuracy: 1e-9)   // harmonic
+        XCTAssertEqual(analytics.correlations.first?.correlation ?? 0, 1, accuracy: 1e-6)
+        XCTAssertEqual(analytics.effectiveHoldings, 2, accuracy: 1e-9)
+        XCTAssertNotNil(analytics.annualVolatility)
+        XCTAssertLessThanOrEqual(analytics.maxDrawdown ?? 1, 0)
+
+        let result = WatchlistScenarioResult(scenarioSummary: "", rows: [
+            .init(ticker: "AAA", exposure: "hurt", bearReturnPercent: -30, baseReturnPercent: -15, bullReturnPercent: 0, confidence: "medium", keyDriver: "", rationale: ""),
+            .init(ticker: "BBB", exposure: "beneficiary", bearReturnPercent: -10, baseReturnPercent: 15, bullReturnPercent: 30, confidence: "medium", keyDriver: "", rationale: ""),
+        ], portfolioObservations: [])
+        let impact = PortfolioAnalyzer.scenarioImpact(result, analytics: analytics)
+        XCTAssertEqual(impact.base, 0, accuracy: 1e-9)                 // cash dilutes; AAA and BBB equal weight
+        XCTAssertEqual(impact.covered, 200 / 3, accuracy: 1e-9)
+    }
+}

@@ -11,6 +11,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case compare = "Compare"
     case calendar = "Calendar"
     case macro = "Macro"
+    case portfolio = "Paper Portfolio"
     case journal = "Thesis Journal"
     case watchlist = "Watchlist"
     case alerts = "Alerts"
@@ -28,6 +29,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .compare: return "rectangle.split.3x1"
         case .calendar: return "calendar"
         case .macro: return "globe.americas"
+        case .portfolio: return "briefcase"
         case .journal: return "book.closed"
         case .watchlist: return "star"
         case .alerts: return "bell"
@@ -86,6 +88,7 @@ final class AppState {
     let monitor = Monitor()
     let macroModel = MacroDashboardModel()
     let fundsModel = FundsModel()
+    let portfolioModel = PortfolioModel()
     /// Per-company research notes (ticker → markdown), persisted.
     var notes: [String: String] = [:]
 
@@ -178,6 +181,7 @@ final class AppState {
         notes = await store.load([String: String].self, from: StoreFiles.notes) ?? [:]
         reloadUniverse()
         await fundsModel.load()
+        await portfolioModel.load()
         await monitor.load()
         monitor.start(self)
     }
