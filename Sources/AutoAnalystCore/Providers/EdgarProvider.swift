@@ -1,0 +1,233 @@
+import Foundation
+
+/// SEC EDGAR (free, official). The SEC requires a descriptive User-Agent with a contact
+/// address, e.g. "AutoAnalyst research tool you@example.com". It is set in Settings.
+/// Fair-access limit: 10 requests/second.
+public struct EdgarProvider: FilingsProvider {
+    private let http: HTTPClient
+    private let userAgent: String
+    private let cache: CIKCache
+
+    public static let sharedLimiter = RateLimiter(maxRequests: 8, per: 1)
+
+    public init(userAgent: String, cache: CIKCache = .shared) {
+        self.userAgent = userAgent
+        self.cache = cache
+        self.http = HTTPClient(limiter: Self.sharedLimiter,
+                               defaultHeaders: ["User-Agent": userAgent, "Accept-Encoding": "gzip, deflate"])
+    }
+
+    private func checkConfigured() throws {
+        guard userAgent.contains("@") else {
+            throw ProviderError.missingConfiguration("SEC contact e-mail (required by the SEC for EDGAR access)")
+        }
+    }
+
+    // MARK: Listed companies & CIK lookup
+
+    public func listedCompanies() async throws -> [ListedCompany] {
+        if let cached = await cache.companies { return cached }
+        try checkConfigured()
+        let obj = try await http.getJSONObject(URL(string: "https://www.sec.gov/files/company_tickers_exchange.json")!)
+        guard let root = obj as? [String: Any], let fields = root["fields"] as? [String],
+              let rows = root["data"] as? [[Any]] else { throw ProviderError.decoding("company_tickers_exchange") }
+        let ci = fields.firstIndex(of: "cik"), ni = fields.firstIndex(of: "name"),
+            ti = fields.firstIndex(of: "ticker"), ei = fields.firstIndex(of: "exchange")
+        let companies: [ListedCompany] = rows.compactMap { row in
+            guard let ci, let ni, let ti, row.count > max(ci, ni, ti),
+                  let cik = (row[ci] as? NSNumber)?.intValue ?? (row[ci] as? Int),
+                  let name = row[ni] as? String, let ticker = row[ti] as? String else { return nil }
+            let exch = ei.flatMap { row.count > $0 ? row[$0] as? String : nil }
+            return ListedCompany(cik: cik, name: name, ticker: ticker, exchange: exch)
+        }
+        await cache.store(companies)
+        return companies
+    }
+
+    func cik(for ticker: String) async throws -> Int {
+        let companies = try await listedCompanies()
+        let t = ticker.uppercased().replacingOccurrences(of: ".", with: "-")
+        guard let c = companies.first(where: { $0.ticker.uppercased() == t }) else {
+            throw ProviderError.notFound("SEC CIK for \(ticker)")
+        }
+        return c.cik
+    }
+
+    static func paddedCIK(_ cik: Int) -> String { String(format: "%010d", cik) }
+
+    // MARK: Filings
+
+    public func filings(_ ticker: String, limit: Int = 200) async throws -> [Filing] {
+        try checkConfigured()
+        let cik = try await cik(for: ticker)
+        let obj = try await http.getJSONObject(URL(string: "https://data.sec.gov/submissions/CIK\(Self.paddedCIK(cik)).json")!)
+        return try Self.parseSubmissions(obj, cik: cik, limit: limit)
+    }
+
+    static func parseSubmissions(_ obj: Any, cik: Int, limit: Int) throws -> [Filing] {
+        guard let root = obj as? [String: Any], let filings = root["filings"] as? [String: Any],
+              let recent = filings["recent"] as? [String: Any],
+              let acc = recent["accessionNumber"] as? [String], let forms = recent["form"] as? [String],
+              let dates = recent["filingDate"] as? [String] else { throw ProviderError.decoding("submissions") }
+        let reportDates = recent["reportDate"] as? [String] ?? []
+        let docs = recent["primaryDocument"] as? [String] ?? []
+        let descs = recent["primaryDocDescription"] as? [String] ?? []
+        let items = recent["items"] as? [String] ?? []
+
+        let n = min(acc.count, forms.count, dates.count, limit)
+        return (0..<n).compactMap { i in
+            guard let filed = DateFormats.ymd.date(from: dates[i]) else { return nil }
+            let accNoDash = acc[i].replacingOccurrences(of: "-", with: "")
+            let folder = "https://www.sec.gov/Archives/edgar/data/\(cik)/\(accNoDash)/"
+            let doc = i < docs.count && !docs[i].isEmpty ? URL(string: folder + docs[i]) : nil
+            return Filing(accessionNumber: acc[i], form: forms[i], filedAt: filed,
+                          reportDate: i < reportDates.count && !reportDates[i].isEmpty ? reportDates[i] : nil,
+                          description: i < descs.count && !descs[i].isEmpty ? descs[i] : nil,
+                          items: i < items.count && !items[i].isEmpty ? items[i] : nil,
+                          documentURL: doc, indexURL: URL(string: folder))
+        }
+    }
+
+    // MARK: Financials (XBRL company facts)
+
+    public func annualFinancials(_ ticker: String) async throws -> [AnnualFinancials] {
+        try checkConfigured()
+        let cik = try await cik(for: ticker)
+        let obj = try await http.getJSONObject(
+            URL(string: "https://data.sec.gov/api/xbrl/companyfacts/CIK\(Self.paddedCIK(cik)).json")!)
+        return XBRLFacts.annualFinancials(from: obj)
+    }
+}
+
+public actor CIKCache {
+    public static let shared = CIKCache()
+    private(set) var companies: [ListedCompany]?
+    func store(_ c: [ListedCompany]) { companies = c }
+}
+
+/// Extracts annual statement lines from an XBRL companyfacts document.
+public enum XBRLFacts {
+    /// Concept alternatives per line item, in order of preference (companies switch tags over time).
+    static let concepts: [(WritableKeyPath<AnnualFinancials, Double?>, [String], unit: String, isFlow: Bool)] = [
+        (\.revenue, ["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax", "SalesRevenueNet",
+                     "RevenueFromContractWithCustomerIncludingAssessedTax"], "USD", true),
+        (\.grossProfit, ["GrossProfit"], "USD", true),
+        (\.operatingIncome, ["OperatingIncomeLoss"], "USD", true),
+        (\.netIncome, ["NetIncomeLoss", "ProfitLoss"], "USD", true),
+        (\.epsDiluted, ["EarningsPerShareDiluted"], "USD/shares", true),
+        (\.operatingCashFlow, ["NetCashProvidedByUsedInOperatingActivities"], "USD", true),
+        (\.capex, ["PaymentsToAcquirePropertyPlantAndEquipment"], "USD", true),
+        (\.dividendsPaid, ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"], "USD", true),
+        (\.buybacks, ["PaymentsForRepurchaseOfCommonStock"], "USD", true),
+        (\.researchAndDevelopment, ["ResearchAndDevelopmentExpense"], "USD", true),
+        (\.stockBasedComp, ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"], "USD", true),
+        (\.sharesOutstanding, ["WeightedAverageNumberOfDilutedSharesOutstanding"], "shares", true),
+        (\.totalAssets, ["Assets"], "USD", false),
+        (\.totalLiabilities, ["Liabilities"], "USD", false),
+        (\.currentAssets, ["AssetsCurrent"], "USD", false),
+        (\.currentLiabilities, ["LiabilitiesCurrent"], "USD", false),
+        (\.equity, ["StockholdersEquity", "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], "USD", false),
+        (\.cash, ["CashAndCashEquivalentsAtCarryingValue",
+                  "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"], "USD", false),
+        (\.longTermDebt, ["LongTermDebtNoncurrent", "LongTermDebt"], "USD", false),
+        (\.retainedEarnings, ["RetainedEarningsAccumulatedDeficit"], "USD", false),
+    ]
+
+    private static let annualForms: Set<String> = ["10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"]
+
+    public static func annualFinancials(from obj: Any, maxYears: Int = 10) -> [AnnualFinancials] {
+        guard let root = obj as? [String: Any], let facts = root["facts"] as? [String: Any],
+              let gaap = facts["us-gaap"] as? [String: Any] else { return [] }
+
+        var years: [Int: AnnualFinancials] = [:]
+        for (path, names, unit, isFlow) in concepts {
+            var filled: Set<Int> = []
+            for name in names {
+                guard let concept = gaap[name] as? [String: Any], let units = concept["units"] as? [String: Any],
+                      let entries = units[unit] as? [[String: Any]] else { continue }
+                // year -> (value, filed date) keeping the most recently filed figure
+                var best: [Int: (Double, String)] = [:]
+                for e in entries {
+                    guard let form = e.string("form"), annualForms.contains(form),
+                          let endStr = e.string("end"), let end = DateFormats.ymd.date(from: endStr),
+                          let val = e.double("val") else { continue }
+                    if isFlow {
+                        guard let startStr = e.string("start"), let start = DateFormats.ymd.date(from: startStr) else { continue }
+                        let days = end.timeIntervalSince(start) / 86_400
+                        guard (340...380).contains(days) else { continue }
+                    }
+                    let year = Calendar(identifier: .gregorian).component(.year, from: end)
+                    let filed = e.string("filed") ?? ""
+                    if let existing = best[year], existing.1 >= filed { continue }
+                    best[year] = (val, filed)
+                }
+                for (year, (val, _)) in best where !filled.contains(year) {
+                    years[year, default: AnnualFinancials(fiscalYear: year)][keyPath: path] = val
+                    filled.insert(year)
+                }
+            }
+        }
+        return years.values.sorted { $0.fiscalYear < $1.fiscalYear }.suffix(maxYears).map { $0 }
+    }
+}
+
+/// Scores and ratios computed from as-reported annual financials.
+public enum FundamentalsCalculator {
+    /// Altman Z-score (original manufacturing formula). Needs the latest year and market cap (USD).
+    public static func altmanZ(_ f: AnnualFinancials, marketCap: Double) -> Double? {
+        guard let ta = f.totalAssets, ta > 0, let tl = f.totalLiabilities, tl > 0,
+              let ca = f.currentAssets, let cl = f.currentLiabilities,
+              let re = f.retainedEarnings, let ebit = f.operatingIncome, let sales = f.revenue else { return nil }
+        let wc = ca - cl
+        return 1.2 * wc / ta + 1.4 * re / ta + 3.3 * ebit / ta + 0.6 * marketCap / tl + 1.0 * sales / ta
+    }
+
+    /// Piotroski F-score (0–9) comparing the latest year with the prior year.
+    /// Returns nil if fewer than 7 of the 9 tests can be evaluated.
+    public static func piotroskiF(current c: AnnualFinancials, prior p: AnnualFinancials) -> Int? {
+        var score = 0, evaluated = 0
+        func test(_ cond: Bool?) { if let cond { evaluated += 1; if cond { score += 1 } } }
+
+        let roaC = ratio(c.netIncome, c.totalAssets), roaP = ratio(p.netIncome, p.totalAssets)
+        test(roaC.map { $0 > 0 })
+        test(c.operatingCashFlow.map { $0 > 0 })
+        test(both(roaC, roaP).map { $0.0 > $0.1 })
+        test(both(c.operatingCashFlow, c.netIncome).map { $0.0 > $0.1 })
+        test(both(ratio(c.longTermDebt ?? 0, c.totalAssets), ratio(p.longTermDebt ?? 0, p.totalAssets)).map { $0.0 <= $0.1 })
+        test(both(ratio(c.currentAssets, c.currentLiabilities), ratio(p.currentAssets, p.currentLiabilities)).map { $0.0 > $0.1 })
+        test(both(c.sharesOutstanding, p.sharesOutstanding).map { $0.0 <= $0.1 * 1.005 })
+        test(both(ratio(c.grossProfit, c.revenue), ratio(p.grossProfit, p.revenue)).map { $0.0 > $0.1 })
+        test(both(ratio(c.revenue, c.totalAssets), ratio(p.revenue, p.totalAssets)).map { $0.0 > $0.1 })
+
+        return evaluated >= 7 ? score : nil
+    }
+
+    /// EDGAR-derived screener values for one company (latest year vs prior).
+    public static func derivedValues(_ years: [AnnualFinancials], marketCapUSD: Double?) -> [String: Double] {
+        guard let c = years.last else { return [:] }
+        var out: [String: Double] = [:]
+        if let mc = marketCapUSD, let z = altmanZ(c, marketCap: mc) { out[ParameterID.altmanZ.rawValue] = z }
+        if years.count >= 2, let f = piotroskiF(current: c, prior: years[years.count - 2]) {
+            out[ParameterID.piotroskiF.rawValue] = Double(f)
+            if let s1 = c.sharesOutstanding, let s0 = years[years.count - 2].sharesOutstanding, s0 > 0 {
+                out[ParameterID.shareCountChange1Y.rawValue] = (s1 / s0 - 1) * 100
+            }
+        }
+        if let rev = c.revenue, rev > 0 {
+            if let rd = c.researchAndDevelopment { out[ParameterID.rdToRevenue.rawValue] = rd / rev * 100 }
+            if let sbc = c.stockBasedComp { out[ParameterID.sbcToRevenue.rawValue] = sbc / rev * 100 }
+            if let capex = c.capex { out[ParameterID.capexToRevenue.rawValue] = abs(capex) / rev * 100 }
+        }
+        return out
+    }
+
+    private static func ratio(_ a: Double?, _ b: Double?) -> Double? {
+        guard let a, let b, b != 0 else { return nil }
+        return a / b
+    }
+
+    private static func both(_ a: Double?, _ b: Double?) -> (Double, Double)? {
+        guard let a, let b else { return nil }
+        return (a, b)
+    }
+}

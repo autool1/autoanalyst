@@ -1,0 +1,67 @@
+import AutoAnalystCore
+import SwiftUI
+
+struct ContentView: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        @Bindable var state = state
+        NavigationSplitView {
+            List(selection: $state.selection) {
+                Section("Research") {
+                    ForEach([SidebarItem.search, .screener, .hypothesis]) { item in
+                        Label(item.rawValue, systemImage: item.icon).tag(item)
+                    }
+                }
+                Section("Library") {
+                    ForEach([SidebarItem.journal, .watchlist]) { item in
+                        Label(item.rawValue, systemImage: item.icon).tag(item)
+                    }
+                }
+            }
+            .navigationSplitViewColumnWidth(min: 190, ideal: 210)
+            .safeAreaInset(edge: .bottom) { DataSourceBadge().padding(10) }
+        } detail: {
+            NavigationStack(path: $state.path) {
+                detail
+                    .navigationDestination(for: CompanyRoute.self) { route in
+                        CompanyView(ticker: route.ticker)
+                    }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var detail: some View {
+        switch state.selection ?? .search {
+        case .search: SearchView()
+        case .screener: ScreenerView()
+        case .hypothesis: HypothesisView()
+        case .journal: JournalView()
+        case .watchlist: WatchlistView()
+        }
+    }
+}
+
+/// Bottom-of-sidebar indicator: demo vs live data, with a link to Settings.
+struct DataSourceBadge: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack(spacing: 6) {
+                Circle().fill(state.isDemo ? Color.orange : Color.green).frame(width: 8, height: 8)
+                Text(state.isDemo ? "Demo data" : "Live: \(state.market.name)").font(.caption.weight(.semibold))
+            }
+            if state.isDemo {
+                Text("Fictional companies. Add a Finnhub key in Settings for real data.")
+                    .font(.caption2).foregroundStyle(.secondary)
+            }
+            SettingsLink { Text("Settings…").font(.caption) }
+                .buttonStyle(.link)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(8)
+        .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+    }
+}

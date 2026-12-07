@@ -1,0 +1,210 @@
+import AutoAnalystCore
+import Foundation
+import Observation
+import SwiftUI
+
+enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
+    case search = "Search"
+    case screener = "Thesis Profiles"
+    case hypothesis = "Hypothesis Creator"
+    case journal = "Thesis Journal"
+    case watchlist = "Watchlist"
+
+    var id: String { rawValue }
+
+    var icon: String {
+        switch self {
+        case .search: return "magnifyingglass"
+        case .screener: return "slider.horizontal.3"
+        case .hypothesis: return "wand.and.stars"
+        case .journal: return "book.closed"
+        case .watchlist: return "star"
+        }
+    }
+}
+
+struct CompanyRoute: Hashable {
+    let ticker: String
+}
+
+@MainActor
+@Observable
+final class AppState {
+    // MARK: Services
+    let secrets: any SecretsStore = KeychainStore()
+    let store = JSONStore()
+
+    private(set) var market: any MarketDataProvider = DemoProvider()
+    private(set) var prices: any PriceHistoryProvider = DemoProvider()
+    private(set) var filings: any FilingsProvider = DemoProvider()
+    private(set) var macro: any MacroProvider = DemoProvider()
+    private(set) var isDemo = true
+    private(set) var macroIsDemo = true
+
+    // MARK: Settings (UserDefaults-backed)
+    var secContact: String = UserDefaults.standard.string(forKey: "secContact") ?? "" {
+        didSet { UserDefaults.standard.set(secContact, forKey: "secContact"); rebuildProviders() }
+    }
+    var claudeModel: String = UserDefaults.standard.string(forKey: "claudeModel") ?? AnthropicClient.defaultModel {
+        didSet { UserDefaults.standard.set(claudeModel, forKey: "claudeModel") }
+    }
+    var claudeEffort: String = UserDefaults.standard.string(forKey: "claudeEffort") ?? "high" {
+        didSet { UserDefaults.standard.set(claudeEffort, forKey: "claudeEffort") }
+    }
+    var universeSize: Int = UserDefaults.standard.object(forKey: "universeSize") as? Int ?? 500 {
+        didSet { UserDefaults.standard.set(universeSize, forKey: "universeSize") }
+    }
+    var forceDemo: Bool = UserDefaults.standard.bool(forKey: "forceDemo") {
+        didSet { UserDefaults.standard.set(forceDemo, forKey: "forceDemo"); rebuildProviders(); reloadUniverse() }
+    }
+
+    // MARK: Data
+    var profiles: [ThesisProfile] = []
+    var hypotheses: [SavedHypothesis] = []
+    var watchlist: [String] = []
+    var universe: [UniverseEntry] = []
+    var syncProgress: SyncProgress?
+    var syncError: String?
+    private var syncTask: Task<Void, Never>?
+
+    // MARK: Navigation
+    var selection: SidebarItem? = .search {
+        didSet { if oldValue != selection { path = NavigationPath() } }
+    }
+    var path = NavigationPath()
+    /// Ticker handed to the Hypothesis Creator from a company page.
+    var pendingHypothesisTicker: String?
+    /// Saved hypothesis to reopen in the Hypothesis Creator.
+    var pendingHypothesis: SavedHypothesis?
+
+    init() {
+        rebuildProviders()
+    }
+
+    // MARK: Providers
+
+    func rebuildProviders() {
+        let finnhubKey = secrets.get(.finnhub) ?? ""
+        let fredKey = secrets.get(.fred) ?? ""
+        let tiingoKey = secrets.get(.tiingo) ?? ""
+
+        if forceDemo || finnhubKey.isEmpty {
+            let demo = DemoProvider()
+            market = demo; prices = demo; filings = demo
+            isDemo = true
+        } else {
+            let finnhub = FinnhubProvider(apiKey: finnhubKey)
+            market = finnhub
+            var sources: [any PriceHistoryProvider] = []
+            if !tiingoKey.isEmpty { sources.append(TiingoProvider(apiKey: tiingoKey)) }
+            sources.append(StooqProvider())
+            sources.append(finnhub)
+            prices = FallbackPriceHistory(sources)
+            let ua = "AutoAnalyst/0.1 (personal research) \(secContact)"
+            filings = EdgarProvider(userAgent: ua)
+            isDemo = false
+        }
+        if forceDemo || fredKey.isEmpty {
+            macro = DemoProvider()
+            macroIsDemo = true
+        } else {
+            macro = FREDProvider(apiKey: fredKey)
+            macroIsDemo = false
+        }
+    }
+
+    func claudeEngine() -> HypothesisEngine {
+        HypothesisEngine(client: AnthropicClient(apiKey: secrets.get(.anthropic) ?? "", model: claudeModel, effort: claudeEffort))
+    }
+
+    var hasAnthropicKey: Bool { !(secrets.get(.anthropic) ?? "").isEmpty }
+
+    // MARK: Persistence
+
+    func load() async {
+        profiles = await store.load([ThesisProfile].self, from: StoreFiles.profiles) ?? ThesisProfile.starterProfiles
+        hypotheses = await store.load([SavedHypothesis].self, from: StoreFiles.hypotheses) ?? []
+        watchlist = await store.load([String].self, from: StoreFiles.watchlist) ?? []
+        reloadUniverse()
+    }
+
+    /// Demo mode uses the built-in fictional universe; live mode loads the last synced universe from disk.
+    func reloadUniverse() {
+        if isDemo {
+            universe = DemoProvider.universe()
+        } else {
+            let store = self.store
+            Task { [weak self] in
+                let saved = await store.load([UniverseEntry].self, from: StoreFiles.universe) ?? []
+                self?.universe = saved
+            }
+        }
+    }
+
+    func saveProfiles() {
+        let snapshot = profiles
+        Task { try? await store.save(snapshot, to: StoreFiles.profiles) }
+    }
+
+    func saveHypotheses() {
+        let snapshot = hypotheses
+        Task { try? await store.save(snapshot, to: StoreFiles.hypotheses) }
+    }
+
+    func toggleWatchlist(_ ticker: String) {
+        if let i = watchlist.firstIndex(of: ticker) { watchlist.remove(at: i) } else { watchlist.append(ticker) }
+        let snapshot = watchlist
+        Task { try? await store.save(snapshot, to: StoreFiles.watchlist) }
+    }
+
+    func upsert(_ h: SavedHypothesis) {
+        if let i = hypotheses.firstIndex(where: { $0.id == h.id }) { hypotheses[i] = h } else { hypotheses.insert(h, at: 0) }
+        saveHypotheses()
+    }
+
+    // MARK: Universe sync
+
+    var isSyncing: Bool { syncTask != nil }
+
+    func startUniverseSync() {
+        guard syncTask == nil else { return }
+        if isDemo { reloadUniverse(); return }
+        syncError = nil
+        let market = self.market, filings = self.filings, store = self.store
+        let size = universeSize, existing = universe
+        syncProgress = SyncProgress(total: size)
+        syncTask = Task { [weak self] in
+            do {
+                let sync = await UniverseSync(market: market, listing: filings, store: store)
+                let result = try await sync.run(size: size, existing: existing) { progress, snapshot in
+                    Task { @MainActor [weak self] in
+                        self?.syncProgress = progress
+                        if !snapshot.isEmpty { self?.universe = snapshot }
+                    }
+                }
+                self?.universe = result
+            } catch is CancellationError {
+                // stopped by the user; partial results were saved
+            } catch {
+                self?.syncError = error.localizedDescription
+            }
+            self?.syncTask = nil
+            self?.syncProgress = nil
+        }
+    }
+
+    func stopUniverseSync() {
+        syncTask?.cancel()
+    }
+
+    // MARK: Navigation helpers
+
+    func openCompany(_ ticker: String) {
+        path.append(CompanyRoute(ticker: ticker))
+    }
+
+    func openInHypothesisCreator(_ ticker: String) {
+        pendingHypothesisTicker = ticker
+        selection = .hypothesis
+    }
+}

@@ -1,0 +1,134 @@
+import Foundation
+#if canImport(Security)
+import Security
+#endif
+
+/// Small JSON-file persistence in ~/Library/Application Support/AutoAnalyst.
+public actor JSONStore {
+    public let directory: URL
+
+    public init(directory: URL? = nil) {
+        if let directory {
+            self.directory = directory
+        } else {
+            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+                ?? URL(fileURLWithPath: NSTemporaryDirectory())
+            self.directory = base.appendingPathComponent("AutoAnalyst", isDirectory: true)
+        }
+        try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+    }
+
+    private static let encoder: JSONEncoder = {
+        let e = JSONEncoder()
+        e.outputFormatting = [.prettyPrinted, .sortedKeys]
+        e.dateEncodingStrategy = .iso8601
+        return e
+    }()
+
+    private static let decoder: JSONDecoder = {
+        let d = JSONDecoder()
+        d.dateDecodingStrategy = .iso8601
+        return d
+    }()
+
+    public func load<T: Decodable>(_ type: T.Type, from file: String) -> T? {
+        let url = directory.appendingPathComponent(file)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? Self.decoder.decode(T.self, from: data)
+    }
+
+    public func save<T: Encodable>(_ value: T, to file: String) throws {
+        let data = try Self.encoder.encode(value)
+        try data.write(to: directory.appendingPathComponent(file), options: .atomic)
+    }
+}
+
+public enum StoreFiles {
+    public static let profiles = "profiles.json"
+    public static let hypotheses = "hypotheses.json"
+    public static let watchlist = "watchlist.json"
+    public static let universe = "universe.json"
+    public static let profileCache = "profile-cache.json"
+}
+
+// MARK: - Secrets
+
+public enum SecretKey: String, CaseIterable, Sendable, Identifiable {
+    case finnhub = "finnhub-api-key"
+    case fred = "fred-api-key"
+    case tiingo = "tiingo-api-key"
+    case anthropic = "anthropic-api-key"
+
+    public var id: String { rawValue }
+
+    public var label: String {
+        switch self {
+        case .finnhub: return "Finnhub API key"
+        case .fred: return "FRED API key"
+        case .tiingo: return "Tiingo API key (optional, price history)"
+        case .anthropic: return "Anthropic API key"
+        }
+    }
+
+    public var signupURL: URL {
+        switch self {
+        case .finnhub: return URL(string: "https://finnhub.io/register")!
+        case .fred: return URL(string: "https://fred.stlouisfed.org/docs/api/api_key.html")!
+        case .tiingo: return URL(string: "https://www.tiingo.com/account/api/token")!
+        case .anthropic: return URL(string: "https://platform.claude.com/settings/keys")!
+        }
+    }
+}
+
+public protocol SecretsStore: Sendable {
+    func get(_ key: SecretKey) -> String?
+    func set(_ key: SecretKey, _ value: String?)
+}
+
+#if canImport(Security)
+/// Stores API keys as generic passwords in the user's login Keychain.
+public struct KeychainStore: SecretsStore {
+    private let service = "app.autoanalyst"
+
+    public init() {}
+
+    public func get(_ key: SecretKey) -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key.rawValue,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        guard SecItemCopyMatching(query as CFDictionary, &item) == errSecSuccess,
+              let data = item as? Data, let s = String(data: data, encoding: .utf8), !s.isEmpty else { return nil }
+        return s
+    }
+
+    public func set(_ key: SecretKey, _ value: String?) {
+        let base: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: key.rawValue,
+        ]
+        SecItemDelete(base as CFDictionary)
+        guard let value, !value.isEmpty else { return }
+        var add = base
+        add[kSecValueData as String] = Data(value.utf8)
+        add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(add as CFDictionary, nil)
+    }
+}
+#endif
+
+/// In-memory secrets (tests, previews).
+public final class MemorySecretsStore: SecretsStore, @unchecked Sendable {
+    private var values: [SecretKey: String]
+    private let lock = NSLock()
+
+    public init(_ values: [SecretKey: String] = [:]) { self.values = values }
+
+    public func get(_ key: SecretKey) -> String? { lock.lock(); defer { lock.unlock() }; return values[key] }
+    public func set(_ key: SecretKey, _ value: String?) { lock.lock(); values[key] = value; lock.unlock() }
+}
