@@ -115,6 +115,7 @@ final class AppState {
     var compareTickers: [String] = []
     let compareModel = CompareModel()
     let agentModel = AgentModel()
+    let updater = Updater()
     let monitor = Monitor()
     let macroModel = MacroDashboardModel()
     let fundsModel = FundsModel()

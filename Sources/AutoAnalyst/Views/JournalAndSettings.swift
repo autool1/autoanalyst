@@ -168,6 +168,7 @@ struct DataSourcesSettings: View {
             }
             DataFolderSection()
             ResponseCacheSection()
+            UpdatesSection()
         }
         .formStyle(.grouped)
     }
@@ -348,5 +349,40 @@ struct ResponseCacheSection: View {
 
     private func refresh() async {
         bytes = await state.responseCache.totalBytes()
+    }
+}
+
+@MainActor
+struct UpdatesSection: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        let u = state.updater
+        Section {
+            if u.isSupported {
+                LabeledContent("Version") {
+                    Text("\(u.currentVersion?.description ?? "?") · \(u.channel == .nightly ? "nightly builds" : "stable releases")")
+                }
+                Toggle("Check for updates automatically", isOn: Binding(get: { u.autoCheck }, set: { u.autoCheck = $0 }))
+                HStack {
+                    Button("Check Now") { Task { await u.check(manual: true) } }
+                        .disabled(u.phase != .idle)
+                    if u.phase == .checking { ProgressView().controlSize(.small) }
+                    if let m = u.message { Text(m).font(.caption).foregroundStyle(.secondary) }
+                    if let e = u.error { Text(e).font(.caption).foregroundStyle(.red) }
+                }
+                if let d = u.lastChecked {
+                    Text("Last checked \(d.formatted(date: .abbreviated, time: .shortened)).").font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("This copy was built locally, so it doesn't update itself. Install with the command in the README to get automatic updates.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("Updates")
+        } footer: {
+            Text("Updates come from GitHub Releases. Each download is checked against its published SHA-256 and its signature before it replaces the app.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
     }
 }

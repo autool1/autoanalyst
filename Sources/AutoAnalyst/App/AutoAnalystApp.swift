@@ -27,6 +27,7 @@ struct AutoAnalystApp: App {
                 .task {
                     await state.load()
                     SpotlightIndexer.shared.schedule(state)
+                    state.updater.start()
                 }
                 .onOpenURL { url in if let link = AppLink(url: url) { state.handle(link) } }
                 .onContinueUserActivity(CSSearchableItemActionType) { activity in
@@ -41,6 +42,13 @@ struct AutoAnalystApp: App {
         }
         .handlesExternalEvents(matching: ["*"])
         .commands {
+            CommandGroup(after: .appInfo) {
+                Button("Check for Updates…") {
+                    state.selection = state.selection ?? .search
+                    Task { await state.updater.check(manual: true) }
+                }
+                .disabled(!state.updater.isSupported)
+            }
             CommandGroup(after: .newItem) {
                 Button("Search…") { state.selection = .search }
                     .keyboardShortcut("f", modifiers: [.command, .shift])

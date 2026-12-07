@@ -24,7 +24,13 @@ struct ContentView: View {
                 }
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 210)
-            .safeAreaInset(edge: .bottom) { DataSourceBadge().padding(10) }
+            .safeAreaInset(edge: .bottom) {
+                VStack(spacing: 8) {
+                    UpdateToast()
+                    DataSourceBadge()
+                }
+                .padding(10)
+            }
         } detail: {
             NavigationStack(path: $state.path) {
                 detail
@@ -92,6 +98,51 @@ struct DataSourceBadge: View {
                 if since != state.offlineSince { state.offlineSince = since }
                 try? await Task.sleep(nanoseconds: 15_000_000_000)
             }
+        }
+    }
+}
+
+/// Bottom-of-sidebar notice when a newer build is out (or a manual check has something to say).
+@MainActor
+struct UpdateToast: View {
+    @Environment(AppState.self) private var state
+
+    var body: some View {
+        let u = state.updater
+        if let update = u.offered {
+            VStack(alignment: .leading, spacing: 6) {
+                HStack(alignment: .firstTextBaseline) {
+                    Label("AutoAnalyst \(update.version.description) is available", systemImage: "arrow.down.circle.fill")
+                        .font(.caption.weight(.semibold))
+                    Spacer()
+                    Button { u.dismiss() } label: { Image(systemName: "xmark") }
+                        .buttonStyle(.borderless).help("Hide this version")
+                        .disabled(u.phase != .idle)
+                }
+                if let current = u.currentVersion {
+                    Text("You have \(current.description)\(u.channel == .nightly ? " (nightly)" : "").").font(.caption2).foregroundStyle(.secondary)
+                }
+                HStack {
+                    Button(u.phase == .downloading ? "Downloading…" : u.phase == .installing ? "Installing…" : "Update & Relaunch") {
+                        u.installAndRelaunch()
+                    }
+                    .controlSize(.small)
+                    .disabled(u.phase != .idle)
+                    Link("What's new", destination: update.pageURL).font(.caption)
+                }
+                if let e = u.error { Text(e).font(.caption2).foregroundStyle(.red) }
+            }
+            .padding(8)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 8))
+        } else if let m = u.message ?? u.error {
+            HStack(alignment: .firstTextBaseline) {
+                Text(m).font(.caption2).foregroundStyle(u.error != nil ? .red : .secondary)
+                Spacer()
+                Button { u.message = nil; u.error = nil } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+            }
+            .padding(8)
+            .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
         }
     }
 }
