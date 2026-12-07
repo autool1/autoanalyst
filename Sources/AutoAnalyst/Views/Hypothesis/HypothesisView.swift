@@ -3,21 +3,21 @@ import SwiftUI
 
 struct HypothesisView: View {
     @Environment(AppState.self) private var state
-    @State private var model = HypothesisViewModel()
 
     var body: some View {
+        @Bindable var model = state.hypothesisModel
         HSplitView {
             ScrollView {
                 VStack(alignment: .leading, spacing: 14) {
                     DisclaimerBanner()
                     CompanyPickerField(ticker: $model.input.ticker)
-                    thesisEditor
+                    ThesisEditor(model: model)
                     MacroSlidersView(model: model)
                     EventTagsView(tags: $model.input.tags)
                     OverridesView(overrides: $model.input.overrides)
                     Toggle("Include analyst consensus in Claude's context", isOn: $model.input.includeAnalystConsensus)
                         .help("Off by default, so the projection is formed independently of analyst opinion.")
-                    runBar
+                    RunBar(model: model)
                 }
                 .padding(16)
             }
@@ -27,20 +27,25 @@ struct HypothesisView: View {
                 .frame(minWidth: 480)
         }
         .navigationTitle("Hypothesis Creator")
-        .task {
-            if let t = state.pendingHypothesisTicker {
-                model.input.ticker = t
-                state.pendingHypothesisTicker = nil
+        .toolbar {
+            ToolbarItem {
+                Button {
+                    model.startNew(ticker: "")
+                } label: {
+                    Label("New hypothesis", systemImage: "plus")
+                }
+                .disabled(model.isRunning)
             }
-            if let h = state.pendingHypothesis {
-                model.load(h)
-                state.pendingHypothesis = nil
-            }
-            await model.loadBaselines(state)
         }
+        .task { await model.loadBaselines(state) }
     }
 
-    private var thesisEditor: some View {
+}
+
+struct ThesisEditor: View {
+    @Bindable var model: HypothesisViewModel
+
+    var body: some View {
         SectionCard(title: "Your thesis", subtitle: "Spell it out: what happens, why, and what it means for this company.") {
             TextEditor(text: $model.input.thesis)
                 .font(.body)
@@ -60,8 +65,13 @@ struct HypothesisView: View {
             .pickerStyle(.segmented)
         }
     }
+}
 
-    private var runBar: some View {
+struct RunBar: View {
+    @Environment(AppState.self) private var state
+    let model: HypothesisViewModel
+
+    var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             HStack {
                 if model.isRunning {

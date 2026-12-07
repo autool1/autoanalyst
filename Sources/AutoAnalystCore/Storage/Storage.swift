@@ -87,12 +87,29 @@ public protocol SecretsStore: Sendable {
 
 #if canImport(Security)
 /// Stores API keys as generic passwords in the user's login Keychain.
-public struct KeychainStore: SecretsStore {
+/// Values are cached in memory after the first read: views ask for keys on every render, and each
+/// Keychain query can trigger a permission prompt for unsigned development builds.
+public final class KeychainStore: SecretsStore, @unchecked Sendable {
     private let service = "app.autoanalyst"
+    private var cache: [SecretKey: String] = [:]
+    private var misses: Set<SecretKey> = []
+    private let lock = NSLock()
 
     public init() {}
 
     public func get(_ key: SecretKey) -> String? {
+        lock.lock()
+        if let v = cache[key] { lock.unlock(); return v }
+        if misses.contains(key) { lock.unlock(); return nil }
+        lock.unlock()
+        let v = readFromKeychain(key)
+        lock.lock()
+        if let v { cache[key] = v } else { misses.insert(key) }
+        lock.unlock()
+        return v
+    }
+
+    private func readFromKeychain(_ key: SecretKey) -> String? {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -113,6 +130,11 @@ public struct KeychainStore: SecretsStore {
             kSecAttrAccount as String: key.rawValue,
         ]
         SecItemDelete(base as CFDictionary)
+        lock.lock()
+        cache[key] = nil
+        misses.remove(key)
+        if let value, !value.isEmpty { cache[key] = value } else { misses.insert(key) }
+        lock.unlock()
         guard let value, !value.isEmpty else { return }
         var add = base
         add[kSecValueData as String] = Data(value.utf8)

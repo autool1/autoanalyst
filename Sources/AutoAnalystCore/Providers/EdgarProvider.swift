@@ -14,7 +14,7 @@ public struct EdgarProvider: FilingsProvider {
         self.userAgent = userAgent
         self.cache = cache
         self.http = HTTPClient(limiter: Self.sharedLimiter,
-                               defaultHeaders: ["User-Agent": userAgent, "Accept-Encoding": "gzip, deflate"])
+                               defaultHeaders: ["User-Agent": userAgent])
     }
 
     private func checkConfigured() throws {

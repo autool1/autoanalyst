@@ -27,6 +27,17 @@ final class HypothesisViewModel {
         input.macro = MacroKnob.allCases.map { MacroAssumption(knob: $0, value: $0.fallbackValue, baseline: nil) }
     }
 
+    /// Clears the current hypothesis (keeps today's macro baselines).
+    func startNew(ticker: String) {
+        guard !isRunning else { return }
+        let macro = input.macro
+        input = HypothesisInput(ticker: ticker)
+        input.macro = macro
+        resetMacro()
+        context = nil; projection = nil; warnings = []; conversation = []
+        thinkingText = ""; streamingText = ""; error = nil; usage = nil; savedID = nil
+    }
+
     // MARK: Baselines
 
     func loadBaselines(_ state: AppState) async {

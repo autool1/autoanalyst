@@ -60,7 +60,9 @@ struct CompanyView: View {
                 }
             }
         }
-        .task { await model.loadAll(state) }
+        .task {
+            if case .idle = model.profile { await model.loadAll(state) }
+        }
     }
 
     private var header: some View {

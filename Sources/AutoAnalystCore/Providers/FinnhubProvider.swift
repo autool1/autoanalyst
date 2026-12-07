@@ -33,7 +33,7 @@ public struct FinnhubProvider: MarketDataProvider, PriceHistoryProvider {
     public func search(_ query: String) async throws -> [SymbolMatch] {
         let r = try await http.getJSON(try url("/search", ["q": query, "exchange": "US"]), as: SearchResponse.self)
         return r.result
-            .filter { !$0.symbol.contains(".") || $0.symbol.hasSuffix(".US") }
+            .filter { $0.type == nil || $0.type == "Common Stock" || $0.type == "ADR" || $0.type?.isEmpty == true }
             .map { SymbolMatch(ticker: $0.symbol, name: $0.description.capitalized, type: $0.type, exchange: "US") }
     }
 

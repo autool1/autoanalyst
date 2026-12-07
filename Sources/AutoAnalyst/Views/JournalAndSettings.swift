@@ -39,8 +39,7 @@ struct JournalView: View {
     }
 
     private func open(_ h: SavedHypothesis) {
-        state.pendingHypothesis = h
-        state.selection = .hypothesis
+        state.openSavedHypothesis(h)
     }
 }
 

@@ -72,10 +72,8 @@ final class AppState {
         didSet { if oldValue != selection { path = NavigationPath() } }
     }
     var path = NavigationPath()
-    /// Ticker handed to the Hypothesis Creator from a company page.
-    var pendingHypothesisTicker: String?
-    /// Saved hypothesis to reopen in the Hypothesis Creator.
-    var pendingHypothesis: SavedHypothesis?
+    /// Lives here (not in the view) so a running projection survives switching sidebar sections.
+    let hypothesisModel = HypothesisViewModel()
 
     init() {
         rebuildProviders()
@@ -178,8 +176,9 @@ final class AppState {
                 let sync = await UniverseSync(market: market, listing: filings, store: store)
                 let result = try await sync.run(size: size, existing: existing) { progress, snapshot in
                     Task { @MainActor [weak self] in
-                        self?.syncProgress = progress
-                        if !snapshot.isEmpty { self?.universe = snapshot }
+                        guard let self, self.isSyncing else { return } // ignore updates that arrive after the end
+                        self.syncProgress = progress
+                        if !snapshot.isEmpty { self.universe = snapshot }
                     }
                 }
                 self?.universe = result
@@ -204,7 +203,14 @@ final class AppState {
     }
 
     func openInHypothesisCreator(_ ticker: String) {
-        pendingHypothesisTicker = ticker
+        if hypothesisModel.input.ticker != ticker {
+            hypothesisModel.startNew(ticker: ticker)
+        }
+        selection = .hypothesis
+    }
+
+    func openSavedHypothesis(_ h: SavedHypothesis) {
+        hypothesisModel.load(h)
         selection = .hypothesis
     }
 }

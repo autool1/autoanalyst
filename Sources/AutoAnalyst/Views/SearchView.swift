@@ -41,9 +41,8 @@ struct SearchView: View {
             do {
                 results = try await state.market.search(q)
                 error = nil
-            } catch is CancellationError {
             } catch {
-                self.error = error.localizedDescription
+                if !Task.isCancelled { self.error = error.localizedDescription }
             }
         }
     }
