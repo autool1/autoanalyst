@@ -164,32 +164,19 @@ struct JournalDetailView: View {
     private func review(_ h: SavedHypothesis) {
         let market = state.market, filings = state.filings
         let client = AnthropicClient(apiKey: state.secrets.get(.anthropic) ?? "", model: state.claudeModel, effort: state.claudeEffort)
+        let typedNote = note.trimmingCharacters(in: .whitespacesAndNewlines)
         reviewing = true
         error = nil
         thinking = ""
-        status = "Fetching today's data…"
+        status = "Fetching today's data and asking Claude…"
         task = Task {
             do {
-                let today = try await CompanyContext.fetch(market: market, filings: filings, ticker: h.input.ticker,
-                                                           includeAnalyst: false, newsDays: 60)
-                let progress = CheckInProgress(hypothesis: h, price: today.price)
-                status = "Claude is reviewing…"
-                var finalResponse: AnthropicClient.ClaudeResponse?
-                let stream = client.stream(system: CheckInEngine.systemPrompt,
-                                           messages: [.init(role: "user", content: CheckInEngine.prompt(hypothesis: h, today: today, progress: progress))],
-                                           schema: CheckInReview.jsonSchema, maxTokens: 16_000)
-                for try await event in stream {
-                    switch event {
-                    case .thinking(let t): thinking += t
-                    case .text: status = "Writing…"
-                    case .done(let r): finalResponse = r
-                    }
+                let checkIn = try await CheckInEngine.review(h, client: client, market: market, filings: filings, note: typedNote)
+                if let i = state.hypotheses.firstIndex(where: { $0.id == hypothesisID }) {
+                    state.hypotheses[i].checkIns.append(checkIn)
+                    state.saveHypotheses()
+                    note = ""
                 }
-                guard let r = finalResponse else { throw AnthropicClient.ClaudeError.api("Stream ended early.") }
-                if r.stopReason == "refusal" { throw AnthropicClient.ClaudeError.refused(nil) }
-                if r.stopReason == "max_tokens" { throw AnthropicClient.ClaudeError.truncated }
-                let review = try ResearchAssistant.decode(CheckInReview.self, from: r.text)
-                addCheckIn(review: review, model: r.model, price: today.price)
             } catch let e where e is CancellationError || Task.isCancelled {
             } catch {
                 self.error = error.localizedDescription

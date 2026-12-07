@@ -540,7 +540,9 @@ final class ResearchAssistantTests: XCTestCase {
 }
 
 final class JournalAndReportTests: XCTestCase {
-    func sampleHypothesis(created: Date) -> SavedHypothesis {
+    func sampleHypothesis(created: Date) -> SavedHypothesis { Self.makeSample(created: created) }
+
+    static func makeSample(created: Date) -> SavedHypothesis {
         let s = { (n: String, p: Double, t: Double) in
             Scenario(name: n, probability: p, priceTarget: t, revenueCAGR: 5, operatingMargin: 20, eps: t / 20,
                      valuationMultiple: 20, multipleType: "P/E", narrative: "\(n) story")
@@ -1340,5 +1342,21 @@ final class EarningsReactionTests: XCTestCase {
         let filings = [Filing(accessionNumber: "1", form: "8-K", filedAt: filed, reportDate: nil, description: nil, items: "2.02,9.01", documentURL: nil, indexURL: nil),
                        Filing(accessionNumber: "2", form: "8-K", filedAt: filed, reportDate: nil, description: nil, items: "5.02", documentURL: nil, indexURL: nil)]
         XCTAssertEqual(EarningsReactions.resultFilingDates(filings).count, 1)
+    }
+}
+
+final class AutoCheckInTests: XCTestCase {
+    func testDueSelection() {
+        let now = Date()
+        let old = JournalAndReportTests.makeSample(created: now.addingTimeInterval(-40 * 86_400))
+        var recent = JournalAndReportTests.makeSample(created: now.addingTimeInterval(-40 * 86_400))
+        recent.id = UUID()
+        recent.checkIns = [CheckIn(date: now.addingTimeInterval(-5 * 86_400), price: 100,
+                                   review: CheckInReview(status: "on track", summary: "", whatChanged: [], signpostsSeen: [], invalidationSignalsSeen: [],
+                                                         updatedBaseTarget: 120, updatedProbabilities: .init(bear: 25, base: 50, bull: 25), watchNext: []))]
+        var expired = JournalAndReportTests.makeSample(created: now.addingTimeInterval(-500 * 86_400))
+        expired.id = UUID()
+        let due = CheckInEngine.due([old, recent, expired], everyDays: 30, now: now)
+        XCTAssertEqual(due.map(\.id), [old.id])
     }
 }

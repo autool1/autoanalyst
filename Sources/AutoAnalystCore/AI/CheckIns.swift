@@ -182,3 +182,37 @@ public enum CheckInEngine {
         return s
     }
 }
+
+// MARK: - Running a review (shared by the journal and the automatic monitor)
+
+public extension CheckInEngine {
+    /// Fetches today's data, asks Claude for a structured review and returns the check-in to append.
+    static func review(_ h: SavedHypothesis, client: AnthropicClient, market: any MarketDataProvider,
+                       filings: any FilingsProvider, note: String = "") async throws -> CheckIn {
+        let today = try await CompanyContext.fetch(market: market, filings: filings, ticker: h.input.ticker,
+                                                   includeAnalyst: false, newsDays: 60)
+        let progress = CheckInProgress(hypothesis: h, price: today.price)
+        var response: AnthropicClient.ClaudeResponse?
+        for try await event in client.stream(system: systemPrompt,
+                                             messages: [.init(role: "user", content: prompt(hypothesis: h, today: today, progress: progress))],
+                                             schema: CheckInReview.jsonSchema, maxTokens: 16_000) {
+            if case .done(let r) = event { response = r }
+        }
+        guard let r = response else { throw AnthropicClient.ClaudeError.api("Stream ended early.") }
+        let review = try ResearchAssistant.decode(CheckInReview.self, from: r.text)
+        return CheckIn(price: today.price, note: note, review: review, model: r.model)
+    }
+
+    /// Hypotheses due for an automatic review: last review (or creation) older than `everyDays`,
+    /// with a projection, and not more than 90 days past their horizon.
+    static func due(_ hypotheses: [SavedHypothesis], everyDays: Int, now: Date = Date()) -> [SavedHypothesis] {
+        hypotheses.filter { h in
+            guard let p = h.projection else { return false }
+            let horizonEnd = h.createdAt.addingTimeInterval(Double(p.horizonMonths) * 30.4375 * 86_400)
+            guard now < horizonEnd.addingTimeInterval(90 * 86_400) else { return false }
+            let lastReview = h.checkIns.filter { $0.review != nil }.map(\.date).max() ?? h.createdAt
+            return now.timeIntervalSince(lastReview) >= Double(everyDays) * 86_400
+        }
+        .sorted { ($0.checkIns.last?.date ?? $0.createdAt) < ($1.checkIns.last?.date ?? $1.createdAt) }
+    }
+}

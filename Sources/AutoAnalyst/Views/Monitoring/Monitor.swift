@@ -31,6 +31,13 @@ final class Monitor {
     var notificationsEnabled: Bool = UserDefaults.standard.object(forKey: "notifications") as? Bool ?? true {
         didSet { UserDefaults.standard.set(notificationsEnabled, forKey: "notifications") }
     }
+    var autoCheckIns: Bool = UserDefaults.standard.object(forKey: "autoCheckIns") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(autoCheckIns, forKey: "autoCheckIns") }
+    }
+    var checkInEveryDays: Int = UserDefaults.standard.object(forKey: "checkInEveryDays") as? Int ?? 30 {
+        didSet { UserDefaults.standard.set(checkInEveryDays, forKey: "checkInEveryDays") }
+    }
+    var checkInRunning = false
 
     var unreadCount: Int { events.filter { !$0.read }.count }
 
@@ -69,6 +76,7 @@ final class Monitor {
                 guard let self else { return }
                 await self.runOnce(app)
                 await self.maybeAutoBrief(app)
+                await self.maybeAutoCheckIns(app)
                 let minutes = max(5, self.intervalMinutes)
                 try? await Task.sleep(nanoseconds: UInt64(minutes) * 60 * 1_000_000_000)
             }
@@ -132,6 +140,36 @@ final class Monitor {
 
     func markAllRead() {
         for i in events.indices { events[i].read = true }
+        save()
+    }
+
+    // MARK: Automatic thesis check-ins
+
+    /// Reviews up to three overdue hypotheses per pass and raises an alert when one turns "at risk" or "invalidated".
+    func maybeAutoCheckIns(_ app: AppState, limit: Int = 3) async {
+        guard autoCheckIns, app.hasAnthropicKey, !checkInRunning else { return }
+        let due = CheckInEngine.due(app.hypotheses, everyDays: max(7, checkInEveryDays)).prefix(limit)
+        guard !due.isEmpty else { return }
+        checkInRunning = true
+        defer { checkInRunning = false }
+        let client = AnthropicClient(apiKey: app.secrets.get(.anthropic) ?? "", model: app.claudeModel, effort: "medium")
+        for h in due {
+            guard let checkIn = try? await CheckInEngine.review(h, client: client, market: app.market, filings: app.filings,
+                                                                note: "Automatic review (every \(checkInEveryDays) days)") else { continue }
+            guard let i = app.hypotheses.firstIndex(where: { $0.id == h.id }) else { continue }
+            let previous = app.hypotheses[i].checkIns.last { $0.review != nil }?.review?.status
+            app.hypotheses[i].checkIns.append(checkIn)
+            app.saveHypotheses()
+            guard let status = checkIn.review?.status else { continue }
+            let worsened = (status == "at risk" || status == "invalidated") && status != previous
+            if worsened || (previous != nil && previous != status) {
+                let event = AlertEvent(ruleID: nil, ticker: h.input.ticker,
+                                       title: "\(h.input.ticker) thesis: \(status)" + (previous.map { " (was \($0))" } ?? ""),
+                                       body: checkIn.review?.summary ?? h.title)
+                events.insert(event, at: 0)
+                notify([event])
+            }
+        }
         save()
     }
 

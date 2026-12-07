@@ -82,6 +82,13 @@ struct AlertsView: View {
             Stepper("Check every \(monitor.intervalMinutes) minutes",
                     value: Binding(get: { monitor.intervalMinutes }, set: { monitor.intervalMinutes = $0 }), in: 5...240, step: 5)
             Toggle("macOS notifications", isOn: Binding(get: { monitor.notificationsEnabled }, set: { monitor.notificationsEnabled = $0 }))
+            Toggle("Review saved hypotheses with Claude automatically", isOn: Binding(get: { monitor.autoCheckIns }, set: { monitor.autoCheckIns = $0 }))
+            if monitor.autoCheckIns {
+                Stepper("…every \(monitor.checkInEveryDays) days", value: Binding(get: { monitor.checkInEveryDays }, set: { monitor.checkInEveryDays = $0 }),
+                        in: 7...90, step: 7)
+                Text("Up to three reviews per check; you're alerted when a thesis turns at risk or its status changes.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
                 .disabled(!Monitor.canNotify)
             if !Monitor.canNotify {
                 Text("Notifications need the app bundle (scripts/build-app.sh). Alerts still appear here.")
