@@ -341,7 +341,7 @@ struct MarkdownText: View {
                 } else if trimmed.hasPrefix("#") {
                     Text(inline(String(trimmed.drop { $0 == "#" }).trimmingCharacters(in: .whitespaces))).font(.headline)
                 } else if trimmed.hasPrefix("- ") || trimmed.hasPrefix("* ") {
-                    Text(inline("• " + trimmed.dropFirst(2)))
+                    Text(inline("• " + String(trimmed.dropFirst(2))))
                 } else if trimmed.hasPrefix("> ") {
                     Text(inline(String(trimmed.dropFirst(2)))).italic().foregroundStyle(.secondary)
                 } else {

@@ -69,12 +69,12 @@ public actor UniverseSync {
                 progress(state, [])
             }
         }
-        let final = Array(byTicker.values)
-        try await store.save(final, to: StoreFiles.universe)
+        let merged = Array(byTicker.values)
+        try await store.save(merged, to: StoreFiles.universe)
         try? await store.save(profileCache, to: StoreFiles.profileCache)
         state.current = nil
-        progress(state, final)
-        return final
+        progress(state, merged)
+        return merged
     }
 
     private func fetchEntry(_ company: ListedCompany) async throws -> UniverseEntry {

@@ -134,15 +134,15 @@ struct WatchlistScenarioSheet: View {
                 }
                 names = Dictionary(briefs.map { ($0.ticker, $0.name) }, uniquingKeysWith: { a, _ in a })
                 status = "Claude is assessing \(briefs.count) companies…"
-                var final: AnthropicClient.ClaudeResponse?
+                var finalResponse: AnthropicClient.ClaudeResponse?
                 for try await event in assistant.scenarioAcross(input: scenario, companies: briefs) {
                     switch event {
                     case .thinking(let t): thinking += t
                     case .text: status = "Writing results…"
-                    case .done(let r): final = r
+                    case .done(let r): finalResponse = r
                     }
                 }
-                guard let r = final else { throw AnthropicClient.ClaudeError.api("Stream ended early.") }
+                guard let r = finalResponse else { throw AnthropicClient.ClaudeError.api("Stream ended early.") }
                 if r.stopReason == "refusal" { throw AnthropicClient.ClaudeError.refused(nil) }
                 if r.stopReason == "max_tokens" { throw AnthropicClient.ClaudeError.truncated }
                 result = try ResearchAssistant.decode(WatchlistScenarioResult.self, from: r.text)

@@ -174,7 +174,7 @@ struct JournalDetailView: View {
                                                            includeAnalyst: false, newsDays: 60)
                 let progress = CheckInProgress(hypothesis: h, price: today.price)
                 status = "Claude is reviewing…"
-                var final: AnthropicClient.ClaudeResponse?
+                var finalResponse: AnthropicClient.ClaudeResponse?
                 let stream = client.stream(system: CheckInEngine.systemPrompt,
                                            messages: [.init(role: "user", content: CheckInEngine.prompt(hypothesis: h, today: today, progress: progress))],
                                            schema: CheckInReview.jsonSchema, maxTokens: 16_000)
@@ -182,10 +182,10 @@ struct JournalDetailView: View {
                     switch event {
                     case .thinking(let t): thinking += t
                     case .text: status = "Writing…"
-                    case .done(let r): final = r
+                    case .done(let r): finalResponse = r
                     }
                 }
-                guard let r = final else { throw AnthropicClient.ClaudeError.api("Stream ended early.") }
+                guard let r = finalResponse else { throw AnthropicClient.ClaudeError.api("Stream ended early.") }
                 if r.stopReason == "refusal" { throw AnthropicClient.ClaudeError.refused(nil) }
                 if r.stopReason == "max_tokens" { throw AnthropicClient.ClaudeError.truncated }
                 let review = try ResearchAssistant.decode(CheckInReview.self, from: r.text)

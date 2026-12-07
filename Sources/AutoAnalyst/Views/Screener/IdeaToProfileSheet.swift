@@ -110,15 +110,15 @@ struct IdeaToProfileSheet: View {
         thinking = ""
         task = Task {
             do {
-                var final: AnthropicClient.ClaudeResponse?
+                var finalResponse: AnthropicClient.ClaudeResponse?
                 for try await event in stream {
                     switch event {
                     case .thinking(let t): thinking += t
                     case .text: break
-                    case .done(let r): final = r
+                    case .done(let r): finalResponse = r
                     }
                 }
-                guard let r = final else { throw AnthropicClient.ClaudeError.api("Stream ended early.") }
+                guard let r = finalResponse else { throw AnthropicClient.ClaudeError.api("Stream ended early.") }
                 if r.stopReason == "refusal" { throw AnthropicClient.ClaudeError.refused(nil) }
                 if r.stopReason == "max_tokens" { throw AnthropicClient.ClaudeError.truncated }
                 let d = try ResearchAssistant.decode(ProfileDraft.self, from: r.text)

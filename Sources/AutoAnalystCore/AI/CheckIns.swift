@@ -122,7 +122,7 @@ public struct CheckInProgress: Hashable, Sendable {
         guard let p = h.projection, h.context.price > 0 else { return [] }
         let start = h.context.price
         let horizon = Double(max(1, p.horizonMonths)) * 30.4375 * 86_400
-        var out: [(String, Date, Double)] = []
+        var out: [(scenario: String, date: Date, price: Double)] = []
         for s in p.scenarios where s.priceTarget > 0 {
             for k in 0...steps {
                 let t = Double(k) / Double(steps)

@@ -76,7 +76,7 @@ enum ReportExporter {
         info.horizontalPagination = .fit
         info.verticalPagination = .automatic
         info.jobDisposition = .save
-        info.dictionary()[NSPrintInfo.AttributeKey.jobSavingURL] = url
+        info.dictionary().setObject(url, forKey: NSPrintInfo.AttributeKey.jobSavingURL.rawValue as NSString)
 
         let width = info.paperSize.width - info.leftMargin - info.rightMargin
         let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: width, height: 1))

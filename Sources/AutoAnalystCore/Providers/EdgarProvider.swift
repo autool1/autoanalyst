@@ -31,7 +31,8 @@ public struct EdgarProvider: FilingsProvider {
     // MARK: Listed companies & CIK lookup
 
     public func listedCompanies() async throws -> [ListedCompany] {
-        if let cached = await cache.companies { return cached }
+        let cachedCompanies = await cache.companies
+        if let cached = cachedCompanies { return cached }
         try checkConfigured()
         let obj = try await http.getJSONObject(URL(string: "https://www.sec.gov/files/company_tickers_exchange.json")!)
         guard let root = obj as? [String: Any], let fields = root["fields"] as? [String],

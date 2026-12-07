@@ -96,7 +96,7 @@ public enum ProfileBuilder {
             guard let id = ParameterID(rawValue: c.parameter), id.definition.source.isScreenableNow, !seen.contains(id) else { continue }
             seen.insert(id)
             let mode: CriterionMode = c.sectorRelative ? .sectorPercentile : .absolute
-            let bounds = mode == .sectorPercentile ? 0...100 : id.definition.bounds
+            let bounds: ClosedRange<Double> = mode == .sectorPercentile ? 0.0...100.0 : id.definition.bounds
             var lo = min(c.lower, c.upper), hi = max(c.lower, c.upper)
             lo = min(max(lo, bounds.lowerBound), bounds.upperBound)
             hi = min(max(hi, bounds.lowerBound), bounds.upperBound)

@@ -33,8 +33,8 @@ struct JournalView: View {
                     .frame(minWidth: 360, idealWidth: 440)
 
                     Group {
-                        if let id = selectedID, state.hypotheses.contains(where: { $0.id == id }) {
-                            JournalDetailView(hypothesisID: id, currentPrice: prices[state.hypotheses.first { $0.id == id }!.input.ticker])
+                        if let id = selectedID, let h = state.hypotheses.first(where: { $0.id == id }) {
+                            JournalDetailView(hypothesisID: id, currentPrice: prices[h.input.ticker])
                         } else {
                             ContentUnavailableView("Select a hypothesis", systemImage: "text.book.closed",
                                                    description: Text("See how it is tracking, record check-ins and export a report."))

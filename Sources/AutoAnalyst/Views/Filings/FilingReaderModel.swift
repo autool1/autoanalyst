@@ -140,15 +140,15 @@ final class FilingReaderModel {
         thinkingText = ""
         claudeTask = Task {
             do {
-                var final: AnthropicClient.ClaudeResponse?
+                var finalResponse: AnthropicClient.ClaudeResponse?
                 for try await event in stream {
                     switch event {
                     case .thinking(let t): thinkingText += t
                     case .text(let t): streamingText += t
-                    case .done(let r): final = r
+                    case .done(let r): finalResponse = r
                     }
                 }
-                guard let r = final else { throw AnthropicClient.ClaudeError.api("Stream ended without a final message.") }
+                guard let r = finalResponse else { throw AnthropicClient.ClaudeError.api("Stream ended without a final message.") }
                 if r.stopReason == "refusal" { throw AnthropicClient.ClaudeError.refused(nil) }
                 entries.append(Entry(role: "assistant", text: r.text))
                 apiHistory.append(userMessage)
@@ -180,15 +180,15 @@ final class FilingReaderModel {
         claudeTask?.cancel()
         claudeTask = Task {
             do {
-                var final: AnthropicClient.ClaudeResponse?
+                var finalResponse: AnthropicClient.ClaudeResponse?
                 for try await event in stream {
                     switch event {
                     case .thinking(let t): thinkingText += t
                     case .text: break
-                    case .done(let r): final = r
+                    case .done(let r): finalResponse = r
                     }
                 }
-                guard let r = final else { throw AnthropicClient.ClaudeError.api("Stream ended without a final message.") }
+                guard let r = finalResponse else { throw AnthropicClient.ClaudeError.api("Stream ended without a final message.") }
                 if r.stopReason == "refusal" { throw AnthropicClient.ClaudeError.refused(nil) }
                 if r.stopReason == "max_tokens" { throw AnthropicClient.ClaudeError.truncated }
                 if selected == filing { summary = try FilingAnalyst.parseSummary(r.text) }

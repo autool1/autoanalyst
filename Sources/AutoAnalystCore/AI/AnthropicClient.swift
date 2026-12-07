@@ -100,8 +100,8 @@ public struct AnthropicClient: Sendable {
                               let event = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { continue }
                         for out in try acc.apply(event) { continuation.yield(out) }
                     }
-                    let final = try acc.finish()
-                    continuation.yield(.done(final))
+                    let response = try acc.finish()
+                    continuation.yield(.done(response))
                     continuation.finish()
                 } catch {
                     continuation.finish(throwing: error)
