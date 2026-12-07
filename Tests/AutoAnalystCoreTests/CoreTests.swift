@@ -1180,3 +1180,26 @@ final class ResultsTrackerTests: XCTestCase {
         XCTAssertTrue(ResultsTracker.prompt(company: "X", comparisons: [latest], mdna: "Demand rose").contains("Demand rose"))
     }
 }
+
+final class MarketOverviewTests: XCTestCase {
+    func testHeatmapBreadthAndMovers() {
+        var u: [UniverseEntry] = []
+        for i in 0..<12 {
+            u.append(UniverseEntry(ticker: "T\(i)", name: "Co\(i)", sector: i < 6 ? "Tech" : "Banks",
+                                   values: ["marketCap": i % 2 == 0 ? 300_000 : 5_000, "return13W": Double(i) - 5,
+                                            "pctFrom52WeekHigh": Double(i * 4), "peTTM": 10 + Double(i)]))
+        }
+        let cells = MarketOverview.heatmap(u, metric: .return13W)
+        XCTAssertEqual(cells.count, 4)                                  // 2 sectors × 2 buckets, 3 companies each
+        let techMega = cells.first { $0.sector == "Tech" && $0.bucket == .mega }
+        XCTAssertEqual(techMega?.median, -3)                             // returns -5, -3, -1
+        let b = MarketOverview.breadth(u)
+        XCTAssertEqual(b.positive13W ?? 0, 50, accuracy: 1e-9)
+        XCTAssertEqual(b.nearHigh ?? 0, 2.0 / 12 * 100, accuracy: 1e-9) // 0 and 4
+        XCTAssertEqual(b.deepDrawdown ?? 0, 4.0 / 12 * 100, accuracy: 1e-9) // 32, 36, 40, 44
+        let m = MarketOverview.movers(u, metric: .return13W, count: 2)
+        XCTAssertEqual(m.leaders.map(\.ticker), ["T11", "T10"])
+        XCTAssertEqual(m.laggards.map(\.ticker), ["T0", "T1"])
+        XCTAssertEqual(SizeBucket.of(marketCapMillions: 1_500), .small)
+    }
+}
