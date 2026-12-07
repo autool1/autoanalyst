@@ -43,6 +43,7 @@ struct CompanyView: View {
                 case .analysts: AnalystSection(model: model)
                 case .news: NewsSection(model: model)
                 case .filings:
+                    EarningsReactionsCard(model: model)
                     FilingsSection(model: model) { filing in
                         model.reader.select(filing, state: state, sector: model.profile.value?.sector)
                         tab = .reader

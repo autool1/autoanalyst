@@ -1319,3 +1319,26 @@ final class CapitalAllocationTests: XCTestCase {
         XCTAssertEqual(r.sbcOffsetByBuybacks ?? 0, 200, accuracy: 1e-9)
     }
 }
+
+final class EarningsReactionTests: XCTestCase {
+    func testTwoDayMoveNetOfMarket() throws {
+        let cal = Calendar(identifier: .gregorian)
+        let start = cal.date(from: DateComponents(year: 2026, month: 1, day: 5))!   // Monday
+        func series(_ closes: [Double]) -> [PriceBar] {
+            closes.enumerated().map { i, c in PriceBar(date: start.addingTimeInterval(Double(i) * 86_400), open: c, high: c, low: c, close: c, volume: 0) }
+        }
+        let stock = series([100, 100, 100, 110, 112, 112, 115, 115, 115, 115])
+        let spy = series([400, 400, 400, 404, 404, 404, 404, 404, 404, 404])
+        // Results filed on day 2 → base = day 1 close (100), +2 bars = day 3 (110): +10%; market +1% → excess 9%.
+        let filed = start.addingTimeInterval(2 * 86_400 + 3_600)
+        let s = try XCTUnwrap(EarningsReactions.compute(eventDates: [filed], bars: stock, benchmark: spy))
+        XCTAssertEqual(s.reactions.count, 1)
+        XCTAssertEqual(s.reactions[0].twoDay, 10, accuracy: 1e-9)
+        XCTAssertEqual(s.reactions[0].excess ?? 0, 9, accuracy: 1e-9)
+        XCTAssertEqual(s.reactions[0].fiveDay ?? 0, 15, accuracy: 1e-9)
+        XCTAssertEqual(s.positiveShare, 100)
+        let filings = [Filing(accessionNumber: "1", form: "8-K", filedAt: filed, reportDate: nil, description: nil, items: "2.02,9.01", documentURL: nil, indexURL: nil),
+                       Filing(accessionNumber: "2", form: "8-K", filedAt: filed, reportDate: nil, description: nil, items: "5.02", documentURL: nil, indexURL: nil)]
+        XCTAssertEqual(EarningsReactions.resultFilingDates(filings).count, 1)
+    }
+}
