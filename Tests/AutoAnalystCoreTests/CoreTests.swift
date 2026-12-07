@@ -1533,3 +1533,58 @@ final class KillCriteriaTests: XCTestCase {
         XCTAssertTrue(Report.hypothesis(h, currentPrice: 85).contains("## Kill criteria"))
     }
 }
+
+final class FactorExposureTests: XCTestCase {
+    /// 100 companies where company i has market cap i, P/B i, 52-week return i.
+    func universe() -> [UniverseEntry] {
+        (1...100).map { i in
+            UniverseEntry(ticker: "T\(i)", name: "T\(i)", sector: i.isMultiple(of: 2) ? "Tech" : "Energy",
+                          values: ["marketCap": Double(i), "priceToBook": Double(i), "return52W": Double(i)])
+        }
+    }
+
+    func testScoresRankAcrossWholeUniverseAndInvertLowerIsBetter() throws {
+        let m = FactorModel(universe: universe())
+        XCTAssertTrue(m.isMeaningful)
+        let big = m.scores(values: ["marketCap": 100, "priceToBook": 100, "return52W": 100])
+        // Midpoint percentile of the top value of 100: 99.5. Sector is ignored (Tech/Energy mixed).
+        XCTAssertEqual(try XCTUnwrap(big[.size]), 99.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(big[.momentum]), 99.5, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(big[.value]), 0.5, accuracy: 1e-9)       // highest P/B = most expensive
+        XCTAssertNil(big[.quality])                                             // no ingredients → no score
+    }
+
+    func testComponentsAreAveraged() throws {
+        let m = FactorModel(universe: universe())
+        // Momentum averages return52W (rank 99.5) and return26W (absent from the universe → skipped).
+        let s = m.scores(values: ["return52W": 100, "return26W": 5])
+        XCTAssertEqual(try XCTUnwrap(s[.momentum]), 99.5, accuracy: 1e-9)
+    }
+
+    func testExposuresAreWeightedAndReportCoverage() throws {
+        let m = FactorModel(universe: universe())
+        let e = m.exposures([
+            FactorHolding(ticker: "BIG", weight: 75, values: ["marketCap": 100]),
+            FactorHolding(ticker: "SMALL", weight: 25, values: ["marketCap": 1, "return52W": 1]),
+        ])
+        let size = try XCTUnwrap(e.first { $0.factor == .size })
+        XCTAssertEqual(size.score, 0.75 * 99.5 + 0.25 * 0.5, accuracy: 1e-9)
+        XCTAssertEqual(size.coverage, 100, accuracy: 1e-9)
+        XCTAssertEqual(size.tilt, size.score - 50, accuracy: 1e-9)
+        let momentum = try XCTUnwrap(e.first { $0.factor == .momentum })
+        XCTAssertEqual(momentum.score, 0.5, accuracy: 1e-9)                     // only SMALL has data
+        XCTAssertEqual(momentum.coverage, 25, accuracy: 1e-9)
+        XCTAssertNil(e.first { $0.factor == .quality })
+    }
+
+    func testSmallUniverseIsNotMeaningfulAndEmptyGroupHasNoExposure() {
+        XCTAssertFalse(FactorModel(universe: Array(universe().prefix(10))).isMeaningful)
+        XCTAssertTrue(FactorModel(universe: universe()).exposures([]).isEmpty)
+    }
+
+    func testDemoUniverseCoversEveryFactor() {
+        let m = FactorModel(universe: DemoProvider.universe())
+        let e = m.exposures(DemoProvider.universe().prefix(5).map { FactorHolding(ticker: $0.ticker, weight: 1, values: $0.values) })
+        XCTAssertEqual(Set(e.map(\.factor)), Set(Factor.allCases), "demo data should exercise every factor")
+    }
+}

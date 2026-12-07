@@ -83,8 +83,40 @@ struct SearchView: View {
 struct WatchlistView: View {
     @Environment(AppState.self) private var state
     @State private var quotes: [String: Quote] = [:]
+    @State private var metrics: [String: [String: Double]] = [:]
+    @State private var showFactors = false
 
     var body: some View {
+        VStack(spacing: 0) {
+            list
+            if showFactors, state.watchlist.count >= 2 {
+                Divider()
+                ScrollView {
+                    FactorExposureCard(title: "Watchlist factor exposure",
+                                       subtitle: "Equal-weighted, compared with the synced universe.",
+                                       holdings: state.watchlist.map { t in
+                                           FactorHolding(ticker: t, weight: 1,
+                                                         values: (state.universe.first { $0.ticker == t }?.values ?? [:])
+                                                             .merging(metrics[t] ?? [:]) { _, fresh in fresh })
+                                       },
+                                       universe: state.universe)
+                        .padding(14)
+                }
+                .frame(minHeight: 220, idealHeight: 380)
+            }
+        }
+        .task(id: showFactors ? state.watchlist : []) {
+            guard showFactors else { return }
+            // Companies outside the synced universe: fetch their metrics once.
+            for t in state.watchlist where metrics[t] == nil && !state.universe.contains(where: { $0.ticker == t }) {
+                if let raw = try? await state.market.rawMetrics(t) {
+                    metrics[t] = ParameterRegistry.normalize(finnhubMetrics: raw, price: quotes[t]?.price)
+                }
+            }
+        }
+    }
+
+    private var list: some View {
         Group {
             if state.watchlist.isEmpty {
                 ContentUnavailableView("No companies yet", systemImage: "star",
@@ -112,6 +144,11 @@ struct WatchlistView: View {
         }
         .navigationTitle("Watchlist")
         .toolbar {
+            ToolbarItem {
+                Toggle(isOn: $showFactors) { Label("Factor exposure", systemImage: "chart.bar.xaxis") }
+                    .disabled(state.watchlist.count < 2)
+                    .help("Show how the watchlist leans on value, momentum, quality, size, volatility and growth")
+            }
             ToolbarItem {
                 Button {
                     state.compareTickers = Array(state.watchlist.prefix(CompareModel.maxCompanies))

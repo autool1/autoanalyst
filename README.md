@@ -19,7 +19,7 @@ A native macOS app (SwiftUI) for researching listed companies. It brings togethe
 | **Market & macro** | **Market overview** (sector × size heatmap, breadth, leaders/laggards) and **macro dashboard** (FRED history, yield curve, Sahm rule and other recession indicators, regime read). |
 | **Compare** | Up to six companies side by side; CSV/PDF export. |
 | **Thesis Journal** | Every projection saved with its data; scenario paths vs actual price; check-ins and Claude reviews; **kill criteria** ("I'm wrong if gross margin < 40%") checked on every monitoring pass, with an alert when one breaks. |
-| **Paper portfolio** | Hypothetical positions: exposures, earnings-weighted P/E, beta, volatility, drawdown, correlations, and a **macro stress test** under any preset. No trading. |
+| **Paper portfolio** | Hypothetical positions: exposures, earnings-weighted P/E, beta, volatility, drawdown, correlations, **factor exposure** (value, momentum, quality, size, low volatility, growth vs the synced universe; also for the watchlist), and a **macro stress test** under any preset. No trading. |
 | **Superinvestors** | Follow funds' 13F filings: holdings, weights and new/added/trimmed/exited positions each quarter. |
 | **Monitoring** | **Alerts** (price levels, big moves, new filings, insider buying, screener changes, hypothesis targets) with macOS notifications, **automatic monthly thesis reviews**, a **menu-bar extra**, a Claude **daily brief**, and an **earnings & macro calendar** with pre-earnings briefs. |
 | **Research Hub** | One page for the watchlist sorted by what needs attention: thesis status, valuation vs history, accounting flags, dividend safety, next results, unread alerts, notes. |

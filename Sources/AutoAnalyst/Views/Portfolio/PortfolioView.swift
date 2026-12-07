@@ -117,6 +117,14 @@ struct PortfolioView: View {
                         sectorCard(a)
                         correlationCard(a)
                     }
+                    FactorExposureCard(title: "Factor exposure",
+                                       subtitle: "How the portfolio leans on common investment styles, compared with the synced universe.",
+                                       holdings: a.holdings.map { h in
+                                           FactorHolding(ticker: h.ticker, weight: h.weight,
+                                                         values: (state.universe.first { $0.ticker == h.ticker }?.values ?? [:])
+                                                             .merging(model.metrics[h.ticker] ?? [:]) { _, fresh in fresh })
+                                       },
+                                       universe: state.universe)
                     stressCard(a)
                 }
             }
