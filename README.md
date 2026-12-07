@@ -8,16 +8,22 @@ A native macOS app (SwiftUI) for researching listed companies. It brings togethe
 
 | Area | Highlights |
 |---|---|
-| **Search & company pages** | Profile, quote, price chart (1M–max), ~68 key stats, annual financials from SEC XBRL, news, peers, insider transactions (Form 4), major holders (13D/13G), press releases (8-K). |
-| **Analyst views** | Shown *only* as a separate section on the company page: consensus trend, price targets, earnings surprises. Deliberately **never** a screener criterion. |
-| **Thesis Profiles (screener)** | Range sliders on valuation, growth, profitability, health, efficiency, capital allocation, momentum and size, each with a weight 0–5 and an optional must-have. Absolute or *sector-percentile* mode. Filters by sector, country and exchange. Starter profiles: quality compounder, deep value, GARP, dividend grower. **From an idea…** lets you describe the idea in plain English and Claude sets the sliders. |
-| **EDGAR deep sync** | Altman Z, Piotroski F, dilution, R&D/SBC/capex ratios for the whole universe, via SEC's XBRL frames API (about 32 requests in total). |
-| **Filing reader** | Pick any 10-K / 10-Q / 8-K. Every reported line comes with year-on-year change, its history, a sector median and percentile, and a plain-language "story of the number". Read the filing by section (MD&A, risk factors, press-release exhibits). **Explain with Claude** for any number, Q&A on a section, and a structured **summary** (key numbers, outlook, new risks, red flags, open questions). |
-| **Valuation** | Two-stage DCF (defaults from SEC cash flows and CAPM with the live 10-year yield), **reverse DCF** (the growth and return today's price implies), sensitivity grid. **Options calculator**: Black–Scholes price, Greeks, probability ITM, implied vol from a premium you enter, historical vol, strategy payoff diagrams (spreads, straddles, condor, covered call…). |
-| **Hypothesis Creator** | Write a thesis, set 17 macro sliders (rates, curve, inflation, jobs, GDP, spending, dollar, credit, VIX, oil, gas, copper, gold, tax, tariffs), use **scenario presets** (soft landing, recession, stagflation, reflation, rate cuts, oil shock, credit crunch, dollar & tariffs), and add event tags and company overrides. Claude returns bear/base/bull scenarios with the arithmetic shown, sensitivities, signposts and invalidation signals. Then ask follow-ups or re-run. **Run across watchlist** ranks every watchlist company under the same scenario. |
-| **Compare** | Up to six companies side by side: rebased price chart, every metric with the best value highlighted, latest fiscal year. |
-| **Thesis Journal** | Every projection is saved with its data snapshot. See how it is tracking against the scenario paths, add check-ins, or have Claude **review** it against today's data and news (status, what changed, updated probabilities). |
-| **Export** | Company, hypothesis and comparison reports as **PDF, Markdown or HTML**. |
+| **Ask AutoAnalyst** | A research agent: Claude answers open questions by calling the app's own tools: screen the universe, sector statistics, company snapshots, comparisons, prices, news, insiders, filings, DCF, macro, and your watchlist, journal and notes. ⌘J. |
+| **Search & company pages** | Profile, quote, chart, ~68 key stats, SEC financials (incl. IFRS filers), quarterly results with derived Q4s, dividends (safety checklist, yield vs history), news, peers + **similar companies**, insiders, major holders, **funds you follow that own it**, press releases (8-K). **Bull vs bear** debate, research **notes** inspector, export report. |
+| **Analyst views** | Shown *only* as a separate section on the company page. Deliberately **never** a screener criterion, and not available to the agent. |
+| **Thesis Profiles (screener)** | Range sliders with weights and must-haves, absolute or sector-percentile, filters, starter profiles, **From an idea…** (Claude sets the sliders), **Backtest** on point-in-time SEC data, CSV export, shareable profiles. |
+| **EDGAR deep sync** | Altman Z, Piotroski F, dilution and R&D/SBC/capex ratios for the whole universe via SEC XBRL frames. |
+| **Filing reader** | Any 10-K/10-Q/8-K: every number with YoY, history, sector percentile and its "story" (incl. restatements, YTD cash flows); text by section; Claude explain/ask/summarise; **risk-factor changes** between the last two 10-Ks. |
+| **Valuation** | **Valuation vs its own history** (P/E, P/S, P/FCF, EV/EBIT, P/B, FCF yield bands), two-stage DCF + reverse DCF + sensitivity, Black–Scholes options calculator with strategy payoffs. |
+| **Hypothesis Creator** | Thesis + 17 macro sliders + scenario presets + events + overrides → bear/base/bull projections with the arithmetic shown; follow-ups; **run across watchlist**. |
+| **Market & macro** | **Market overview** (sector × size heatmap, breadth, leaders/laggards) and **macro dashboard** (FRED history, yield curve, Sahm rule and other recession indicators, regime read). |
+| **Compare** | Up to six companies side by side; CSV/PDF export. |
+| **Thesis Journal** | Every projection saved with its data; scenario paths vs actual price; check-ins and Claude reviews. |
+| **Paper portfolio** | Hypothetical positions: exposures, earnings-weighted P/E, beta, volatility, drawdown, correlations, and a **macro stress test** under any preset. No trading. |
+| **Superinvestors** | Follow funds' 13F filings: holdings, weights and new/added/trimmed/exited positions each quarter. |
+| **Monitoring** | **Alerts** (price levels, big moves, new filings, insider buying, screener changes, hypothesis targets) with macOS notifications, a **menu-bar extra**, a Claude **daily brief**, and an **earnings & macro calendar** with pre-earnings briefs. |
+| **Notebook & palette** | Markdown notes per company (with metric snapshots), a Notebook view, and a ⌘K **command palette** for everything. |
+| **Data** | Export/import a research archive (`.autoanalyst`), CSV tables, PDF/Markdown/HTML reports; optional data folder in iCloud Drive. |
 
 Without a Finnhub key the app runs in **demo mode** with a fictional universe (tickers contain a digit), so you can try everything offline.
 
@@ -49,7 +55,7 @@ swift test
 
 ## Set up data sources
 
-Open **Settings** (⌘,). Keys are stored in your macOS Keychain.
+On first launch a setup assistant walks you through the free keys and tests each one live. You can also open **Settings** (⌘,) at any time. Keys are stored in your macOS Keychain.
 
 | Source | What for | Cost |
 |---|---|---|
@@ -72,10 +78,12 @@ Choose the model and effort in **Settings → Claude**. Opus 5.5 at *high* effor
 - **Major holders** come from 13D/13G filings, not 13F aggregation.
 - There are **no free option chains**, so options are a calculator: you enter the contract (and optionally its market price), volatility defaults to historical, and the rate comes from FRED.
 - Price targets and rating changes are premium endpoints on Finnhub; when unavailable, the analyst section says so.
+- **Backtests** use today's company list (survivorship bias), price-only returns and December fiscal years; the results screen says so.
+- **13F** data covers US-listed long positions only and is filed up to 45 days after quarter-end; tickers are matched from issuer names.
 
 ## Where things are stored
 
-- `~/Library/Application Support/AutoAnalyst/`: thesis profiles, journal, watchlist, synced universe (JSON).
+- `~/Library/Application Support/AutoAnalyst/` (or a folder you choose, e.g. in iCloud Drive): thesis profiles, journal, notes, watchlist, alerts, paper portfolio, followed funds, synced universe (JSON).
 - macOS Keychain: API keys.
 - No analytics and no other servers. The app talks only to the data providers above.
 
@@ -89,9 +97,12 @@ Sources/
     Screener/                 # scoring, sector percentiles, universe + EDGAR deep sync
     Providers/                # Finnhub, SEC EDGAR, FRED, Tiingo/Stooq, demo data
     Filings/                  # XBRL line items, HTML → text, section splitting, Claude prompts
-    Valuation/                # DCF / reverse DCF, Black–Scholes, strategies
-    AI/                       # Claude client (streaming, structured outputs), hypothesis engine,
-                              # idea → profile, macro presets, watchlist scenarios, check-ins
+    Valuation/                # DCF / reverse DCF, valuation history, dividends, Black–Scholes, strategies
+    AI/                       # Claude client (streaming, structured outputs, tool use), research agent,
+                              # hypothesis engine, idea → profile, presets, scenarios, check-ins, debate
+    Monitoring/ Calendar/     # alert engine, daily brief, earnings & macro calendar
+    Macro/ Market/            # regime indicators, market overview
+    Portfolio/                # paper portfolio analytics
     Reports/                  # Markdown reports + HTML conversion
     Storage/                  # JSON store, Keychain
   AutoAnalyst/                # SwiftUI app

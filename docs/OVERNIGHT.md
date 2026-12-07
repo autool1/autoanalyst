@@ -1,14 +1,14 @@
 # Overnight summary
 
-Good morning! Everything on the list is built, committed and pushed to `claude/gallant-faraday-3cumdl`, in the order you asked for.
+Good morning! Everything is built, committed and pushed to `claude/gallant-faraday-3cumdl`: the first night's list, then the 16 features you picked in the second round, then the extra queue (onboarding, quarterly results, market overview, import/export, global coverage, network tests).
 
 ## ⚠️ First: build it
 
 **None of this code has been compiled yet.** This container has no Swift toolchain, and your Mac didn't show up in Remote Control. To limit the damage I:
 
-- parsed every Swift file with a Swift grammar parser (all 45 files parse cleanly, but that checks syntax, not types),
+- parsed every Swift file with a Swift grammar parser (all 79 files parse cleanly, but that checks syntax, not types),
 - went back through every new file looking for the usual type-checker traps (optional tuple patterns, `try?` in `async let`, mixed-type ternaries, main-actor isolation, `final` as an identifier),
-- wrote 45 unit tests for the core logic, with expected values worked out by hand (e.g. Black–Scholes against Hull's textbook example).
+- wrote 85 unit tests for the core logic, with expected values worked out by hand (e.g. Black–Scholes against Hull's textbook example), plus network tests that mock HTTP and Claude streaming (including the agent's tool loop).
 
 Expect a handful of compile errors anyway. To get going:
 
@@ -30,7 +30,7 @@ swift test
 
 Then either open `Package.swift` in Xcode and press Run, or build the app bundle with `scripts/build-app.sh --install`. The quickest way to fix whatever errors turn up is a Claude Code session running **on the Mac** in the project folder: it can compile, read the errors and fix them in a loop. Alternatively, paste the errors here.
 
-About Remote Control: all four of your folders (including "klaudiusz kodiusz") are listed, but the Mac reports them as not offered to cloud sessions. Check **Claude desktop app → Settings → Claude Code → Remote Control**, update the app, and make sure the folder isn't inside a hidden folder or ~/Library. Also, a Mac can't attach to this session while my scheduled wake-ups are still pending (06:06 and 11:11 UTC); they're one-shot and disappear once they fire. If you want to connect the Mac sooner, tell me to delete them.
+About Remote Control: all four of your folders (including "klaudiusz kodiusz") are listed, but the Mac reports them as not offered to cloud sessions. Check **Claude desktop app → Settings → Claude Code → Remote Control**, update the app, and make sure the folder isn't inside a hidden folder or ~/Library. Also, a Mac can't attach to this session while my scheduled wake-ups are still pending (06:22, 11:22 and 16:22 Warsaw time); they're one-shot and disappear once they fire. If you want to connect the Mac sooner, tell me to delete them.
 
 ## What was built tonight
 
@@ -44,6 +44,29 @@ About Remote Control: all four of your folders (including "klaudiusz kodiusz") a
 | 6 | **Compare**: up to 6 companies, a rebased 12-month price chart, every metric with the best value highlighted, and latest-FY financials. **Journal check-ins**: scenario paths vs the actual price, return so far, horizon elapsed, manual check-ins, and **Review with Claude** (status, what changed, which signposts or invalidation signals appeared, updated probabilities). Older journal files still load. **Export**: company, hypothesis and comparison reports as PDF (paginated), Markdown or HTML. | Sidebar → **Compare**; **Thesis Journal** (select an entry); Export buttons in each toolbar |
 | 7 | **Packaging**: `scripts/build-app.sh` (release build, .app bundle, icon, ad-hoc signing, `--install`, `--universal`), Info.plist, app icon, README. | repo root |
 
+## Second round (your 16 picks) and the extra queue
+
+| Feature | Where to find it |
+|---|---|
+| **Ask AutoAnalyst**: research agent with 14 tools over the app's data (screen, sector stats, snapshots, compare, prices, news, insiders, filings, DCF, macro, your watchlist/journal/notes). Parallel tool calls, validated inputs, follow-ups, export. | Sidebar (top), ⌘J |
+| **Risk-factor diff** between the last two 10-Ks (added / removed / reworded with word-level diff) + Claude review of what matters | Filing reader → *Risk-factor changes* |
+| **Valuation vs its own history**: monthly multiples over 10 years using only data public at the time | Valuation tab (top) |
+| **Alerts** (price levels, big moves, new filings, insider buying, screener changes, hypothesis targets), **menu-bar extra**, **daily brief** | Sidebar → Alerts / Daily Brief; menu bar |
+| **Calendar**: watchlist earnings + key US macro releases, pre-earnings brief | Sidebar → Calendar |
+| **Bull vs bear** debate with rebuttals and a moderator's cruxes | Company toolbar |
+| **Similar companies** (metric nearest neighbours + optional Claude re-rank) | Peers tab |
+| **Macro dashboard**: FRED history, yield curve, Sahm rule & other indicators, regime read | Sidebar → Macro |
+| **Dividend analyzer**: history, streak, coverage, safety checklist, yield vs history | Financials tab |
+| **Superinvestors**: follow funds' 13F holdings and quarterly changes; "held by funds you follow" | Sidebar → Superinvestors; Ownership tab |
+| **Paper portfolio**: exposures, risk, correlations, macro stress test | Sidebar → Paper Portfolio |
+| **Screener backtest** on point-in-time SEC data (caveats shown) | Thesis Profiles → Backtest |
+| **Notebook** + **⌘K command palette** | Company toolbar → Notes; Sidebar → Notebook; ⌘K |
+| **Onboarding** with live key tests; data folder (iCloud) | First launch; Settings |
+| **Quarterly results** with derived Q4s and a "what changed" digest | Financials tab (top) |
+| **Market overview**: sector × size heatmap, breadth, leaders/laggards | Sidebar → Market Overview |
+| **Import/export**: research archive, shareable profiles, CSV | File menu; profile menu; toolbars |
+| **Global coverage**: all-exchange search, international prices (Stooq), IFRS 20-F filers, add any company to the universe | Settings → Data sources; company toolbar |
+
 ## Decisions I made on your behalf
 
 - **Sector context** in the filing reader comes from your locally synced universe (the free tier has no industry-average endpoint). When a quarter is compared with peers' TTM figures, the app says so instead of hiding it.
@@ -52,6 +75,11 @@ About Remote Control: all four of your folders (including "klaudiusz kodiusz") a
 - **Watchlist scenario** is capped at 25 companies per call to keep answers detailed.
 - **Check-in reviews** never include analyst opinions, for the same independence as projections.
 - All SwiftUI views are now `@MainActor` to avoid isolation errors on macOS 14's SDK.
+- **The agent** never sees analyst ratings (same rule as the screener). Its tool results are capped at ~14k characters and it stops after 16 tool rounds.
+- **Alerts** only run while the app is open; closing the window keeps it running in the menu bar. Notifications need the `.app` bundle (not `swift run`).
+- **Daily brief** uses medium effort to keep it cheap; it's written once a day after the hour you choose, if you have a watchlist and a key.
+- **Backtest** uses the largest N companies of your synced universe (default 150) to keep price downloads reasonable.
+- **Funds**: suggested managers are well-known CIKs; the name shown is always re-read from EDGAR, so a wrong CIK is obvious.
 
 ## Suggested first test run (demo mode works without any keys)
 
@@ -59,13 +87,13 @@ About Remote Control: all four of your folders (including "klaudiusz kodiusz") a
 2. Open the **Filing reader** tab on the 10-Q: expand Revenue to see the story and sector context.
 3. Hypothesis Creator → **Scenario presets → Stagflation** to see the sliders move.
 4. Add a few companies to the watchlist → Watchlist → **Compare watchlist**.
-5. With an Anthropic key: **Explain with Claude**, **Summarise filing**, **From an idea…**, **Run across watchlist**, then a journal **Review with Claude**.
-6. Export a company report as PDF.
+5. With an Anthropic key: **Ask AutoAnalyst** (try a suggestion), **Explain with Claude**, **Bull vs bear**, **From an idea…**, **Run across watchlist**, a journal **Review with Claude**.
+6. ⌘K → type a ticker; Market Overview and Macro tabs; Paper Portfolio → add watchlist → stress test.
+7. Export a company report as PDF.
 
 ## What I'd do next
 
-- Compile and fix (see top).
-- A peer set for each company (Finnhub peers) as an alternative to whole-sector context in the filing reader.
-- Segment data from XBRL (revenue by segment and geography) in the filing reader.
-- 13F aggregation for institutional ownership (free, but heavy), which would enable the ownership parameters.
-- Global coverage (phase 2 of the plan): non-US listings through Finnhub plus Stooq prices; EDGAR features already handle 20-F/40-F filers.
+- Compile and fix (see top) — with ~80 files written blind, this is the priority.
+- Segment data (revenue by segment/geography) from inline XBRL in the filing reader.
+- 13F aggregation across many filers to estimate institutional ownership (would enable the ownership parameters).
+- Global universe sync (per-exchange symbol lists) now that search, prices and IFRS financials work internationally.
