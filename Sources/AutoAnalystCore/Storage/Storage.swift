@@ -49,6 +49,12 @@ public enum StoreFiles {
     public static let watchlist = "watchlist.json"
     public static let universe = "universe.json"
     public static let profileCache = "profile-cache.json"
+    public static let notes = "notes.json"
+    public static let alerts = "alerts.json"
+    public static let alertState = "alert-state.json"
+    public static let briefs = "briefs.json"
+    public static let funds = "funds.json"
+    public static let portfolio = "portfolio.json"
 }
 
 // MARK: - Secrets

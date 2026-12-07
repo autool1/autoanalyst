@@ -10,7 +10,7 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $state.selection) {
                 Section("Research") {
-                    ForEach([SidebarItem.search, .screener, .hypothesis, .compare]) { item in
+                    ForEach([SidebarItem.ask, .search, .screener, .hypothesis, .compare]) { item in
                         Label(item.rawValue, systemImage: item.icon).tag(item)
                     }
                 }
@@ -35,6 +35,7 @@ struct ContentView: View {
     @ViewBuilder
     private var detail: some View {
         switch state.selection ?? .search {
+        case .ask: AgentView()
         case .search: SearchView()
         case .screener: ScreenerView()
         case .hypothesis: HypothesisView()

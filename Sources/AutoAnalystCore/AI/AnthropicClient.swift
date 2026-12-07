@@ -43,6 +43,16 @@ public struct AnthropicClient: Sendable {
         public let outputTokens: Int
         /// True when the fallback model produced (part of) this reply.
         public let usedFallback: Bool
+        /// Client tool calls requested in this turn (stop reason "tool_use").
+        public var toolUses: [ToolUse] = []
+    }
+
+    /// One `tool_use` block. `inputJSON` is the raw accumulated input; `input` is nil when it isn't valid JSON.
+    public struct ToolUse: @unchecked Sendable {
+        public let id: String
+        public let name: String
+        public let inputJSON: String
+        public let input: [String: Any]?
     }
 
     public enum ClaudeError: LocalizedError {
@@ -79,12 +89,16 @@ public struct AnthropicClient: Sendable {
         }
     }
 
-    public func stream(system: String, messages: [Message], schema: [String: Any]? = nil,
-                       maxTokens: Int = 64_000) -> AsyncThrowingStream<StreamEvent, Error> {
+    /// - Parameters:
+    ///   - tools: client tool definitions (each gets `eager_input_streaming`; inputs are validated by the caller).
+    ///   - cacheConversation: adds top-level automatic caching so a growing conversation / tool loop reuses its prefix.
+    public func stream(system: String, messages: [Message], schema: [String: Any]? = nil, tools: [[String: Any]]? = nil,
+                       maxTokens: Int = 64_000, cacheConversation: Bool = false) -> AsyncThrowingStream<StreamEvent, Error> {
         AsyncThrowingStream { continuation in
             let task = Task {
                 do {
-                    let request = try makeRequest(system: system, messages: messages, schema: schema, maxTokens: maxTokens)
+                    let request = try makeRequest(system: system, messages: messages, schema: schema, tools: tools,
+                                                  maxTokens: maxTokens, cacheConversation: cacheConversation)
                     let (bytes, response) = try await session.bytes(for: request)
                     let status = (response as? HTTPURLResponse)?.statusCode ?? 0
                     if status != 200 {
@@ -111,11 +125,12 @@ public struct AnthropicClient: Sendable {
         }
     }
 
-    func makeRequest(system: String, messages: [Message], schema: [String: Any]?, maxTokens: Int) throws -> URLRequest {
+    func makeRequest(system: String, messages: [Message], schema: [String: Any]?, tools: [[String: Any]]? = nil,
+                     maxTokens: Int, cacheConversation: Bool = false) throws -> URLRequest {
         guard !apiKey.isEmpty else { throw ClaudeError.missingKey }
         var outputConfig: [String: Any] = ["effort": effort]
         if let schema { outputConfig["format"] = ["type": "json_schema", "schema": schema] }
-        let body: [String: Any] = [
+        var body: [String: Any] = [
             "model": model,
             "max_tokens": maxTokens,
             "stream": true,
@@ -126,6 +141,14 @@ public struct AnthropicClient: Sendable {
             // If a safety classifier declines, the API re-runs the request on a fallback model in the same call.
             "fallbacks": "default",
         ]
+        if let tools, !tools.isEmpty {
+            body["tools"] = tools.map { t -> [String: Any] in
+                var t = t
+                t["eager_input_streaming"] = true
+                return t
+            }
+        }
+        if cacheConversation { body["cache_control"] = ["type": "ephemeral"] }
         var req = URLRequest(url: URL(string: "https://api.anthropic.com/v1/messages")!)
         req.httpMethod = "POST"
         req.timeoutInterval = 600
@@ -133,7 +156,8 @@ public struct AnthropicClient: Sendable {
         req.setValue(apiKey, forHTTPHeaderField: "x-api-key")
         req.setValue(Self.apiVersion, forHTTPHeaderField: "anthropic-version")
         req.setValue(Self.fallbackBeta, forHTTPHeaderField: "anthropic-beta")
-        req.httpBody = try JSONSerialization.data(withJSONObject: body)
+        // Sorted keys keep the bytes identical between requests, which prompt caching depends on.
+        req.httpBody = try JSONSerialization.data(withJSONObject: body, options: [.sortedKeys])
         return req
     }
 
@@ -154,6 +178,7 @@ struct StreamAccumulator {
     private var inputTokens = 0
     private var outputTokens = 0
     private var usedFallback = false
+    private var invalidToolInputs: [String: String] = [:]   // tool_use id -> raw partial JSON
 
     mutating func apply(_ event: [String: Any]) throws -> [AnthropicClient.StreamEvent] {
         switch event["type"] as? String {
@@ -191,7 +216,16 @@ struct StreamAccumulator {
         case "content_block_stop":
             // Tool-use inputs arrive as partial JSON; materialise them when the block closes.
             if let i = event["index"] as? Int, var block = blocks[i], let partial = block["_partial_json"] as? String {
-                block["input"] = (try? JSONSerialization.jsonObject(with: Data(partial.utf8))) ?? [String: Any]()
+                let trimmed = partial.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    block["input"] = [String: Any]()
+                } else if let obj = try? JSONSerialization.jsonObject(with: Data(trimmed.utf8)) as? [String: Any] {
+                    block["input"] = obj
+                } else {
+                    // Keep the replayed block valid; the caller answers it with an INVALID_JSON error result.
+                    block["input"] = [String: Any]()
+                    if let id = block["id"] as? String { invalidToolInputs[id] = partial }
+                }
                 block.removeValue(forKey: "_partial_json")
                 blocks[i] = block
             }
@@ -216,7 +250,16 @@ struct StreamAccumulator {
         let ordered = blocks.keys.sorted().compactMap { blocks[$0] }
         let text = ordered.filter { $0["type"] as? String == "text" }.compactMap { $0["text"] as? String }.joined()
         let json = (try? JSONSerialization.data(withJSONObject: ordered)).flatMap { String(data: $0, encoding: .utf8) } ?? "[]"
-        return AnthropicClient.ClaudeResponse(model: model, stopReason: stopReason, contentJSON: json, text: text,
-                                              inputTokens: inputTokens, outputTokens: outputTokens, usedFallback: usedFallback)
+        let toolUses: [AnthropicClient.ToolUse] = ordered.filter { $0["type"] as? String == "tool_use" }.compactMap { b in
+            guard let id = b["id"] as? String, let name = b["name"] as? String else { return nil }
+            if let raw = invalidToolInputs[id] { return AnthropicClient.ToolUse(id: id, name: name, inputJSON: raw, input: nil) }
+            let input = b["input"] as? [String: Any] ?? [:]
+            let raw = (try? JSONSerialization.data(withJSONObject: input, options: [.sortedKeys])).flatMap { String(data: $0, encoding: .utf8) } ?? "{}"
+            return AnthropicClient.ToolUse(id: id, name: name, inputJSON: raw, input: input)
+        }
+        var response = AnthropicClient.ClaudeResponse(model: model, stopReason: stopReason, contentJSON: json, text: text,
+                                                      inputTokens: inputTokens, outputTokens: outputTokens, usedFallback: usedFallback)
+        response.toolUses = toolUses
+        return response
     }
 }

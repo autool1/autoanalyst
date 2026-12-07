@@ -616,3 +616,103 @@ final class JournalAndReportTests: XCTestCase {
         XCTAssertFalse(md.contains("Altman"))
     }
 }
+
+final class ResearchAgentTests: XCTestCase {
+    func demoAgent() -> ResearchAgent {
+        let demo = DemoProvider()
+        let env = AgentEnvironment(market: demo, filings: demo, prices: demo, macro: demo, universe: DemoProvider.universe(),
+                                   watchlist: ["X"], hypotheses: [], profiles: ThesisProfile.starterProfiles, notes: ["X": "Watch margins"])
+        return ResearchAgent(client: AnthropicClient(apiKey: "test"), env: env)
+    }
+
+    func use(_ name: String, _ input: [String: Any]?) -> AnthropicClient.ToolUse {
+        AnthropicClient.ToolUse(id: "toolu_1", name: name, inputJSON: "{}", input: input)
+    }
+
+    func testToolDefinitionsAreWellFormed() throws {
+        let tools = ResearchAgent.tools
+        XCTAssertEqual(Set(tools.compactMap { $0["name"] as? String }).count, tools.count)
+        for t in tools {
+            XCTAssertNotNil(t["description"] as? String)
+            let schema = try XCTUnwrap(t["input_schema"] as? [String: Any])
+            XCTAssertEqual(schema["type"] as? String, "object")
+            let props = schema["properties"] as? [String: Any] ?? [:]
+            for r in schema["required"] as? [String] ?? [] { XCTAssertNotNil(props[r], "\(t["name"]!) requires \(r)") }
+        }
+        XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: tools))
+        XCTAssertFalse(ResearchAgent.screenableIDs.contains("institutionalOwnership"))
+    }
+
+    func testScreenToolFiltersAndSorts() async {
+        let agent = demoAgent()
+        let (out, isError) = await agent.execute(use("screen_universe", [
+            "filters": [["parameter": "peTTM", "min": 5, "max": 25]], "sort_by": "roe", "limit": 5,
+        ]))
+        XCTAssertFalse(isError)
+        XCTAssertTrue(out.contains("companies match"), out)
+        let rows = out.split(separator: "\n").dropFirst(2)
+        XCTAssertLessThanOrEqual(rows.count, 5)
+    }
+
+    func testInvalidInputIsReturnedAsErrorWithoutRunning() async {
+        let agent = demoAgent()
+        let (out, isError) = await agent.execute(AnthropicClient.ToolUse(id: "toolu_2", name: "get_company_snapshot", inputJSON: "{\"ticker\": \"AB", input: nil))
+        XCTAssertTrue(isError)
+        XCTAssertTrue(out.contains("INVALID_JSON"))
+        let (out2, isError2) = await agent.execute(use("get_company_snapshot", ["ticker": ""]))
+        XCTAssertTrue(isError2)
+        XCTAssertTrue(out2.contains("ticker"))
+        let (_, isError3) = await agent.execute(use("no_such_tool", [:]))
+        XCTAssertTrue(isError3)
+    }
+
+    func testSnapshotStatsAndUserContext() async throws {
+        let agent = demoAgent()
+        let ticker = DemoProvider.universe()[0].ticker
+        let (snap, e1) = await agent.execute(use("get_company_snapshot", ["ticker": ticker]))
+        XCTAssertFalse(e1, snap)
+        XCTAssertTrue(snap.contains("Metrics:"))
+        let (stats, e2) = await agent.execute(use("sector_stats", ["parameter": "peTTM", "ticker": ticker]))
+        XCTAssertFalse(e2, stats)
+        XCTAssertTrue(stats.contains("median"))
+        let (ctx, _) = await agent.execute(use("get_user_context", [:]))
+        XCTAssertTrue(ctx.contains("Watch margins"))
+        XCTAssertTrue(ctx.contains("Quality compounder") || ctx.contains("Thesis profiles"))
+        let (dcf, e3) = await agent.execute(use("run_dcf", ["ticker": ticker, "discount_rate": 9]))
+        XCTAssertFalse(e3, dcf)
+        XCTAssertTrue(dcf.contains("Value per share"))
+    }
+
+    func testRequestIncludesToolsWithEagerStreamingAndCaching() throws {
+        let client = AnthropicClient(apiKey: "k")
+        let req = try client.makeRequest(system: "s", messages: [.init(role: "user", content: "hi")], schema: nil,
+                                         tools: ResearchAgent.tools, maxTokens: 100, cacheConversation: true)
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: req.httpBody!) as? [String: Any])
+        let tools = try XCTUnwrap(body["tools"] as? [[String: Any]])
+        XCTAssertTrue(tools.allSatisfy { $0["eager_input_streaming"] as? Bool == true })
+        XCTAssertNotNil(body["cache_control"])
+    }
+
+    func testAccumulatorReportsToolUsesAndInvalidJSON() throws {
+        var acc = StreamAccumulator()
+        let events: [[String: Any]] = [
+            ["type": "message_start", "message": ["model": "m", "usage": ["input_tokens": 5]]],
+            ["type": "content_block_start", "index": 0, "content_block": ["type": "tool_use", "id": "t1", "name": "list_sectors", "input": [:]]],
+            ["type": "content_block_delta", "index": 0, "delta": ["type": "input_json_delta", "partial_json": "{}"]],
+            ["type": "content_block_stop", "index": 0],
+            ["type": "content_block_start", "index": 1, "content_block": ["type": "tool_use", "id": "t2", "name": "get_company_snapshot", "input": [:]]],
+            ["type": "content_block_delta", "index": 1, "delta": ["type": "input_json_delta", "partial_json": "{\"ticker\": \"AB"]],
+            ["type": "content_block_stop", "index": 1],
+            ["type": "message_delta", "delta": ["stop_reason": "tool_use"], "usage": ["output_tokens": 9]],
+        ]
+        for e in events { _ = try acc.apply(e) }
+        let r = try acc.finish()
+        XCTAssertEqual(r.stopReason, "tool_use")
+        XCTAssertEqual(r.toolUses.map(\.name), ["list_sectors", "get_company_snapshot"])
+        XCTAssertNotNil(r.toolUses[0].input)
+        XCTAssertNil(r.toolUses[1].input)
+        // The replayed content stays valid JSON with an object input.
+        let blocks = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(r.contentJSON.utf8)) as? [[String: Any]])
+        XCTAssertNotNil(blocks[1]["input"] as? [String: Any])
+    }
+}

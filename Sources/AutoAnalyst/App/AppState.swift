@@ -4,6 +4,7 @@ import Observation
 import SwiftUI
 
 enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
+    case ask = "Ask AutoAnalyst"
     case search = "Search"
     case screener = "Thesis Profiles"
     case hypothesis = "Hypothesis Creator"
@@ -15,6 +16,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
 
     var icon: String {
         switch self {
+        case .ask: return "bubble.left.and.text.bubble.right"
         case .search: return "magnifyingglass"
         case .screener: return "slider.horizontal.3"
         case .hypothesis: return "wand.and.stars"
@@ -67,6 +69,9 @@ final class AppState {
     /// Tickers in the Compare view (not persisted).
     var compareTickers: [String] = []
     let compareModel = CompareModel()
+    let agentModel = AgentModel()
+    /// Per-company research notes (ticker → markdown), persisted.
+    var notes: [String: String] = [:]
 
     func addToComparison(_ ticker: String) {
         let t = ticker.uppercased()
@@ -148,6 +153,7 @@ final class AppState {
         profiles = await store.load([ThesisProfile].self, from: StoreFiles.profiles) ?? ThesisProfile.starterProfiles
         hypotheses = await store.load([SavedHypothesis].self, from: StoreFiles.hypotheses) ?? []
         watchlist = await store.load([String].self, from: StoreFiles.watchlist) ?? []
+        notes = await store.load([String: String].self, from: StoreFiles.notes) ?? [:]
         reloadUniverse()
     }
 
@@ -167,6 +173,11 @@ final class AppState {
     func saveProfiles() {
         let snapshot = profiles
         Task { try? await store.save(snapshot, to: StoreFiles.profiles) }
+    }
+
+    func saveNotes() {
+        let snapshot = notes
+        Task { try? await store.save(snapshot, to: StoreFiles.notes) }
     }
 
     func saveHypotheses() {
