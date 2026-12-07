@@ -1154,3 +1154,29 @@ final class BacktestTests: XCTestCase {
         XCTAssertEqual(r.hitRate, 100)
     }
 }
+
+final class ResultsTrackerTests: XCTestCase {
+    func testDerivedQ4AndComparisons() throws {
+        let spec = try XCTUnwrap(LineItemCatalog.items.first { $0.key == "revenue" })
+        func pt(_ start: String?, _ end: String, _ v: Double) -> FactPoint {
+            FactPoint(start: start, end: end, value: v, form: nil, filed: nil, accession: nil)
+        }
+        let qHistory = [pt("2025-01-01", "2025-03-31", 100), pt("2025-04-01", "2025-06-30", 110), pt("2025-07-01", "2025-09-30", 120),
+                        pt("2026-01-01", "2026-03-31", 115)]
+        let quarterly = FilingNumbers(periodEnd: "2026-03-31", periodLabel: "3 months",
+                                      items: [FilingLineItem(spec: spec, current: qHistory.last!, prior: qHistory[0], history: qHistory)])
+        let aHistory = [pt("2025-01-01", "2025-12-31", 460)]
+        let annual = FilingNumbers(periodEnd: "2025-12-31", periodLabel: "12 months",
+                                   items: [FilingLineItem(spec: spec, current: aHistory[0], prior: nil, history: aHistory)])
+        let rows = ResultsTracker.quarters(quarterly: quarterly, annual: annual)
+        XCTAssertEqual(rows.map(\.periodEnd), ["2026-03-31", "2025-12-31", "2025-09-30", "2025-06-30", "2025-03-31"])
+        let q4 = try XCTUnwrap(rows.first { $0.periodEnd == "2025-12-31" })
+        XCTAssertEqual(q4.revenue, 130)
+        XCTAssertTrue(q4.derived)
+        XCTAssertEqual(q4.label, "Q4 2025")
+        let latest = try XCTUnwrap(ResultsTracker.comparisons(rows).first)
+        XCTAssertEqual(latest.revenueYoY ?? 0, 15, accuracy: 1e-9)
+        XCTAssertEqual(latest.revenueQoQ ?? 0, (115.0 / 130 - 1) * 100, accuracy: 1e-9)
+        XCTAssertTrue(ResultsTracker.prompt(company: "X", comparisons: [latest], mdna: "Demand rose").contains("Demand rose"))
+    }
+}

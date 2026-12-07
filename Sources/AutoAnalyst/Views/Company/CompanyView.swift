@@ -34,6 +34,7 @@ struct CompanyView: View {
                 switch tab {
                 case .overview: OverviewSection(model: model)
                 case .financials:
+                    QuarterlyResultsCard(model: model)
                     FinancialsSection(model: model)
                     DividendCard(model: model)
                 case .valuation: ValuationView(company: model)
