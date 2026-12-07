@@ -94,6 +94,7 @@ enum ReportExporter {
         guard op.run() else { throw CocoaError(.fileWriteUnknown) }
     }
 
+    @MainActor
     private final class PopupHandler: NSObject {
         let panel: NSSavePanel
         let popup: NSPopUpButton

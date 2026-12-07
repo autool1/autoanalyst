@@ -102,7 +102,7 @@ public enum Funds13F {
         let prev = Dictionary(previous?.holdings.map { ($0.id, $0) } ?? [], uniquingKeysWith: { a, _ in a })
         var out: [FundChange] = latest.holdings.map { h in
             let weight = h.value / total * 100
-            guard let previous else { return FundChange(holding: h, kind: .unchanged, previousShares: h.shares, shareChangePercent: nil, weight: weight) }
+            guard previous != nil else { return FundChange(holding: h, kind: .unchanged, previousShares: h.shares, shareChangePercent: nil, weight: weight) }
             guard let p = prev[h.id] else { return FundChange(holding: h, kind: .new, previousShares: 0, shareChangePercent: nil, weight: weight) }
             let pct = p.shares > 0 ? (h.shares / p.shares - 1) * 100 : 0
             let kind: FundChange.Kind = pct > 2 ? .added : (pct < -2 ? .trimmed : .unchanged)

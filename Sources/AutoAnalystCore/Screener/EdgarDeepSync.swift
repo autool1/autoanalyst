@@ -14,7 +14,8 @@ public struct EdgarDeepSync: Sendable {
         self.configured = edgar.isConfigured
     }
 
-    struct Concept: Sendable {
+    // KeyPath isn't Sendable before Swift 6, but a key path to a stored property is an immutable value.
+    struct Concept: @unchecked Sendable {
         let path: WritableKeyPath<AnnualFinancials, Double?>
         let tags: [String]
         let unit: String

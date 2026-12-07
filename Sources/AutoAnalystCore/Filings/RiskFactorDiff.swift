@@ -226,11 +226,12 @@ public extension RiskFactorDiffer {
             pair = p
         }
         if pair.0.filedAt > pair.1.filedAt { pair = (pair.1, pair.0) }
-        async let oldDoc = provider.filingDocument(ticker, filing: pair.0)
-        async let newDoc = provider.filingDocument(ticker, filing: pair.1)
+        let ordered = pair
+        async let oldDoc = provider.filingDocument(ticker, filing: ordered.0)
+        async let newDoc = provider.filingDocument(ticker, filing: ordered.1)
         let (o, n) = try await (oldDoc, newDoc)
-        guard let oldRisk = o.section("1A") else { throw LoadError.noRiskSection(DateFormats.ymd.string(from: pair.0.filedAt)) }
-        guard let newRisk = n.section("1A") else { throw LoadError.noRiskSection(DateFormats.ymd.string(from: pair.1.filedAt)) }
-        return diff(old: oldRisk.text, new: newRisk.text, oldFiling: pair.0, newFiling: pair.1)
+        guard let oldRisk = o.section("1A") else { throw LoadError.noRiskSection(DateFormats.ymd.string(from: ordered.0.filedAt)) }
+        guard let newRisk = n.section("1A") else { throw LoadError.noRiskSection(DateFormats.ymd.string(from: ordered.1.filedAt)) }
+        return diff(old: oldRisk.text, new: newRisk.text, oldFiling: ordered.0, newFiling: ordered.1)
     }
 }

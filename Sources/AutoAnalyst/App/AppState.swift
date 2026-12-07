@@ -301,7 +301,7 @@ final class AppState {
                     }
                 }
                 let sync = await UniverseSync(market: market, listing: filings, store: store)
-                let result = try await sync.run(size: size, existing: existing, extra: extra) { progress, snapshot in
+                let result = try await sync.run(size: size, existing: existing, extra: extra) { [weak self] progress, snapshot in
                     Task { @MainActor [weak self] in
                         guard let self, self.isSyncing else { return } // ignore updates that arrive after the end
                         self.syncProgress = progress
@@ -345,7 +345,7 @@ final class AppState {
         edgarTask = Task { [weak self] in
             do {
                 let listing = try await edgar.listedCompanies()
-                let updated = try await EdgarDeepSync(edgar: edgar).run(universe: snapshot, listing: listing) { done, total in
+                let updated = try await EdgarDeepSync(edgar: edgar).run(universe: snapshot, listing: listing) { [weak self] done, total in
                     Task { @MainActor [weak self] in
                         guard let self, self.isEdgarSyncing else { return }
                         self.edgarProgress = (done, total)
