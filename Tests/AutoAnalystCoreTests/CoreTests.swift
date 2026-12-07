@@ -94,9 +94,17 @@ final class ParameterTests: XCTestCase {
     }
 
     func testAnalystOpinionsAreNotScreenable() {
-        let names = ParameterID.allCases.map(\.rawValue).joined(separator: " ").lowercased()
-        for banned in ["rating", "pricetarget", "recommendation", "upgrade"] {
-            XCTAssertFalse(names.contains(banned))
+        // Match on camelCase word boundaries so e.g. "operatingMargin" doesn't trip "rating".
+        let names = ParameterID.allCases.map { id -> String in
+            var words = " "
+            for ch in id.rawValue {
+                if ch.isUppercase || ch.isNumber { words.append(" ") }
+                words.append(Character(ch.lowercased()))
+            }
+            return words
+        }.joined(separator: " ")
+        for banned in ["rating", "price target", "recommendation", "upgrade", "downgrade"] {
+            XCTAssertFalse(names.contains(" " + banned), "ParameterID contains analyst-opinion term '\(banned)'")
         }
     }
 }
@@ -369,7 +377,8 @@ final class FilingReaderTests: XCTestCase {
         let ticker = DemoProvider.universe()[0].ticker
         let filings = try await demo.filings(ticker, limit: 20)
         let q = try XCTUnwrap(filings.first { $0.form == "10-Q" })
-        let n = try XCTUnwrap(try await demo.filingNumbers(ticker, filing: q))
+        let numbers = try await demo.filingNumbers(ticker, filing: q)
+        let n = try XCTUnwrap(numbers)
         XCTAssertEqual(n.periodLabel, "3 months")
         let rev = try XCTUnwrap(n.item("revenue"))
         XCTAssertNotNil(rev.prior)
