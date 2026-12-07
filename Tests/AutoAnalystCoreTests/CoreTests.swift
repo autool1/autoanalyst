@@ -2030,3 +2030,63 @@ final class AgentChartsAndSourcesTests: XCTestCase {
         XCTAssertTrue(ResearchAgent.tools.contains { $0["name"] as? String == "show_chart" })
     }
 }
+
+final class DependencyTests: XCTestCase {
+    func report(_ year: String, customers: [(String, Double)], suppliers: [String] = [], lawsuits: [String] = [], debt: [Double] = []) -> DependencyReport {
+        DependencyReport(fiscalYear: year, summary: "",
+                         customers: customers.map { .init(name: $0.0, revenueSharePercent: $0.1, detail: "", quote: "") },
+                         suppliers: suppliers.map { .init(name: $0, dependency: "", quote: "") },
+                         debtMaturities: debt.enumerated().map { .init(year: 2026 + $0.offset, amountMillions: $0.element, detail: "") },
+                         lawsuits: lawsuits.map { .init(matter: $0, status: "", exposure: "", quote: "") }, otherConcentrations: [])
+    }
+
+    func testSchemaRequiresEveryPropertyAndForbidsExtras() throws {
+        func check(_ schema: [String: Any], path: String) {
+            if schema["type"] as? String == "object" {
+                let props = schema["properties"] as? [String: Any] ?? [:]
+                XCTAssertEqual(Set(schema["required"] as? [String] ?? []), Set(props.keys), path)
+                XCTAssertEqual(schema["additionalProperties"] as? Bool, false, path)
+                for (k, v) in props { if let o = v as? [String: Any] { check(o, path: path + "." + k) } }
+            }
+            if let items = schema["items"] as? [String: Any] { check(items, path: path + "[]") }
+        }
+        check(DependencyReport.jsonSchema, path: "$")
+        XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: DependencyReport.jsonSchema))
+    }
+
+    func testCompareFindsNewDroppedShareAndDebtChanges() {
+        let older = report("FY2024", customers: [("Walmart Inc.", 12), ("Target Corp", 9)], suppliers: ["TSMC"], lawsuits: ["Patent suit"], debt: [500, 500])
+        let newer = report("FY2025", customers: [("WALMART", 15), ("Costco Wholesale", -1)], suppliers: ["TSMC", "Samsung"], lawsuits: ["FTC inquiry"], debt: [800])
+        let c = DependencyChanges.compare(older: older, newer: newer)
+        XCTAssertEqual(c.newCustomers, ["Costco Wholesale"])
+        XCTAssertEqual(c.droppedCustomers, ["Target Corp"])
+        XCTAssertEqual(c.customerShareChanges.map(\.name), ["WALMART"])        // matched despite case and "Inc."
+        XCTAssertEqual(c.customerShareChanges.first?.after, 15)
+        XCTAssertEqual(c.newSuppliers, ["Samsung"])
+        XCTAssertEqual(c.newLawsuits, ["FTC inquiry"])
+        XCTAssertEqual(c.resolvedOrDroppedLawsuits, ["Patent suit"])
+        XCTAssertEqual(c.debtBefore, 1_000)
+        XCTAssertEqual(c.debtAfter, 800)
+        XCTAssertFalse(c.isEmpty)
+        XCTAssertTrue(DependencyChanges.compare(older: older, newer: older).isEmpty)
+        XCTAssertNil(newer.customers[1].share)
+    }
+
+    func testExcerptKeepsKeySectionsAndRelevantNoteParagraphsWithinLimit() {
+        let filler = String(repeating: "Unrelated accounting policy text that should not be included. ", count: 5)
+        let doc = FilingDocument(sections: [
+            FilingSection(key: "1", title: "Item 1. Business", text: "Business text."),
+            FilingSection(key: "1A", title: "Item 1A. Risk Factors", text: "Risk text."),
+            FilingSection(key: "3", title: "Item 3. Legal Proceedings", text: "Legal text."),
+            FilingSection(key: "7", title: "Item 7. MD&A", text: String(repeating: "x", count: 100_000)),
+            FilingSection(key: "8", title: "Item 8. Financial Statements",
+                          text: filler + "\nThe aggregate principal payments on long-term debt are $500 million in 2026 and $1.5 billion thereafter.\n" + filler),
+        ], sourceURLs: [])
+        let e = DependencyReport.excerpt(doc, limit: 60_000)
+        XCTAssertTrue(e.contains("Business text."))
+        XCTAssertTrue(e.contains("Legal text."))
+        XCTAssertTrue(e.contains("principal payments on long-term debt"))
+        XCTAssertFalse(e.contains("Unrelated accounting policy"))
+        XCTAssertLessThan(e.count, 62_000)                         // MD&A trimmed to its share
+    }
+}

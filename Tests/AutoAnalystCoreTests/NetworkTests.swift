@@ -317,3 +317,32 @@ final class ResponseCacheTests: XCTestCase {
         XCTAssertEqual(CachePolicy.edgar(URL(string: "https://data.sec.gov/submissions/CIK0000320193.json")!), 600)
     }
 }
+
+extension NetworkTests {
+    func testDependencyExtractionUsesStructuredOutputAndDecodes() async throws {
+        let json = """
+        {"fiscalYear":"FY2025","summary":"One customer is 14% of revenue.","customers":[{"name":"Walmart Inc.","revenueSharePercent":14,"detail":"Largest retailer","quote":"Walmart accounted for 14% of net sales"}],
+        "suppliers":[],"debtMaturities":[{"year":2026,"amountMillions":500,"detail":"notes"},{"year":0,"amountMillions":1500,"detail":"thereafter"}],
+        "lawsuits":[],"otherConcentrations":["Most production in one plant"]}
+        """
+        MockURLProtocol.route("api.anthropic.com/v1/messages", [Self.sse([
+            ["type": "message_start", "message": ["model": "claude-opus-5-5", "usage": ["input_tokens": 10]]],
+            ["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]],
+            ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": json]],
+            ["type": "content_block_stop", "index": 0],
+            ["type": "message_delta", "delta": ["stop_reason": "end_turn"], "usage": ["output_tokens": 50]],
+            ["type": "message_stop"],
+        ])])
+        let doc = FilingDocument(sections: [FilingSection(key: "1", title: "Item 1. Business", text: "We sell soap.")], sourceURLs: [])
+        let filing = Filing(accessionNumber: "a", form: "10-K", filedAt: Date(), reportDate: "2025-12-31", description: nil, items: nil,
+                            documentURL: nil, indexURL: nil)
+        let r = try await FilingAnalyst(client: AnthropicClient(apiKey: "test", session: session))
+            .dependencies(company: "Soap Co", filing: filing, document: doc)
+        XCTAssertEqual(r.customers.first?.share, 14)
+        XCTAssertEqual(r.totalScheduledDebtMillions, 2_000)
+        let body = try XCTUnwrap(MockURLProtocol.recordedBodies("api.anthropic.com/v1/messages").first)
+        let sent = String(decoding: body, as: UTF8.self)
+        XCTAssertTrue(sent.contains("json_schema"))
+        XCTAssertTrue(sent.contains("We sell soap."))
+    }
+}

@@ -75,6 +75,8 @@ public enum StoreFiles {
     public static let ownershipSync = "ownership-sync.json"
     public static let insiderSync = "insider-sync.json"
     public static let shortInterestSync = "short-interest-sync.json"
+    /// Claude's 10-K dependency extractions, by accession number.
+    public static let dependencies = "dependencies.json"
     public static let notes = "notes.json"
     public static let alerts = "alerts.json"
     public static let alertState = "alert-state.json"

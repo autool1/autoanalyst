@@ -12,7 +12,7 @@ struct FilingReaderView: View {
     @State private var mode: Mode = .read
 
     enum Mode: String, CaseIterable, Identifiable {
-        case read = "Read a filing", risks = "Risk-factor changes"
+        case read = "Read a filing", risks = "Risk-factor changes", dependencies = "Dependencies & obligations"
         var id: String { rawValue }
     }
 
@@ -26,9 +26,11 @@ struct FilingReaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Picker("Mode", selection: $mode) { ForEach(Mode.allCases) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 420)
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 620)
             if mode == .risks {
                 RiskDiffSection(reader: reader, company: companyName)
+            } else if mode == .dependencies {
+                DependenciesSection(reader: reader, company: companyName)
             } else {
                 readMode
             }
@@ -557,5 +559,121 @@ struct SegmentsCard: View {
         default:
             EmptyView()
         }
+    }
+}
+
+// MARK: - Dependencies & obligations
+
+@MainActor
+private struct DependenciesSection: View {
+    @Environment(AppState.self) private var state
+    let reader: FilingReaderModel
+    let company: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionCard(title: "Customers, suppliers, debt and lawsuits",
+                        subtitle: "Claude reads the two latest annual reports and lists what they disclose, each with a quote you can check. Results are saved, so each report is only read once.") {
+                HStack {
+                    Button {
+                        reader.loadDependencies(state: state, company: company, extract: true)
+                    } label: {
+                        Label(reader.dependencyReports.count >= 2 ? "Re-check for a newer report" : "Extract with Claude", systemImage: "sparkles")
+                    }
+                    .disabled(!state.hasAnthropicKey || reader.dependencyStatus != nil)
+                    if let s = reader.dependencyStatus {
+                        ProgressView().controlSize(.small)
+                        Text(s).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if !state.hasAnthropicKey { Text("Needs an Anthropic API key (Settings → Claude).").font(.caption).foregroundStyle(.secondary) }
+                if let e = reader.dependencyError { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+            }
+            if let newest = reader.dependencyReports.first {
+                if reader.dependencyReports.count >= 2 {
+                    changesCard(DependencyChanges.compare(older: reader.dependencyReports[1].report, newer: newest.report),
+                                from: reader.dependencyReports[1].report.fiscalYear, to: newest.report.fiscalYear)
+                }
+                reportCards(newest.report, filing: newest.filing)
+            }
+        }
+        .textSelection(.enabled)
+        .task { reader.loadDependencies(state: state, company: company, extract: false) }
+    }
+
+    @ViewBuilder private func changesCard(_ c: DependencyChanges, from: String, to: String) -> some View {
+        SectionCard(title: "What changed, \(from) → \(to)") {
+            if c.isEmpty {
+                Text("No changes in named customers, suppliers, lawsuits or scheduled debt.").font(.callout)
+            }
+            bullets("New customers", c.newCustomers, .orange)
+            bullets("Customers no longer named", c.droppedCustomers, .secondary)
+            ForEach(c.customerShareChanges) { s in
+                Text("• \(s.name): \(String(format: "%.0f%% → %.0f%%", s.before, s.after)) of revenue").font(.callout)
+                    .foregroundStyle(s.after > s.before ? Color.orange : Color.primary)
+            }
+            bullets("New suppliers / dependencies", c.newSuppliers, .orange)
+            bullets("Suppliers no longer named", c.droppedSuppliers, .secondary)
+            bullets("New lawsuits or actions", c.newLawsuits, .red)
+            bullets("Lawsuits no longer listed (resolved or dropped)", c.resolvedOrDroppedLawsuits, .green)
+            if abs(c.debtAfter - c.debtBefore) >= 1 {
+                Text("Scheduled debt repayments: \(FilingFormat.compact(c.debtBefore * 1e6, unit: "USD")) → \(FilingFormat.compact(c.debtAfter * 1e6, unit: "USD"))")
+                    .font(.callout)
+            }
+        }
+    }
+
+    @ViewBuilder private func bullets(_ title: String, _ items: [String], _ color: Color) -> some View {
+        if !items.isEmpty {
+            Text(title).font(.caption.weight(.semibold))
+            ForEach(items, id: \.self) { Text("• " + $0).font(.callout).foregroundStyle(color) }
+        }
+    }
+
+    @ViewBuilder private func reportCards(_ r: DependencyReport, filing: Filing) -> some View {
+        SectionCard(title: "\(r.fiscalYear) (\(filing.form) filed \(Fmt.date(filing.filedAt)))") {
+            Text(r.summary).font(.callout)
+        }
+        if !r.customers.isEmpty {
+            SectionCard(title: "Major customers") {
+                ForEach(r.customers) { c in
+                    item(c.name + (c.share.map { String(format: " · %.0f%% of revenue", $0) } ?? ""), c.detail, c.quote)
+                }
+            }
+        }
+        if !r.suppliers.isEmpty {
+            SectionCard(title: "Key suppliers and dependencies") {
+                ForEach(r.suppliers) { s in item(s.name, s.dependency, s.quote) }
+            }
+        }
+        if !r.debtMaturities.isEmpty {
+            SectionCard(title: "Debt maturities", subtitle: "Scheduled principal repayments as disclosed.") {
+                Chart(r.debtMaturities) { m in
+                    BarMark(x: .value("Year", m.year == 0 ? "Later" : String(m.year)), y: .value("Amount", m.amountMillions))
+                        .foregroundStyle(Color.accentColor.opacity(0.75))
+                }
+                .chartYAxisLabel("USD millions")
+                .frame(height: 180)
+            }
+        }
+        if !r.lawsuits.isEmpty {
+            SectionCard(title: "Legal proceedings") {
+                ForEach(r.lawsuits) { l in item(l.matter, "\(l.status) · exposure: \(l.exposure)", l.quote) }
+            }
+        }
+        if !r.otherConcentrations.isEmpty {
+            SectionCard(title: "Other concentrations") {
+                ForEach(r.otherConcentrations, id: \.self) { Text("• " + $0).font(.callout) }
+            }
+        }
+    }
+
+    private func item(_ title: String, _ detail: String, _ quote: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(title).font(.callout.weight(.semibold))
+            if !detail.isEmpty { Text(detail).font(.callout) }
+            if !quote.isEmpty { Text("“\(quote)”").font(.caption).italic().foregroundStyle(.secondary) }
+        }
+        .padding(.vertical, 2)
     }
 }

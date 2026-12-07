@@ -41,6 +41,11 @@ final class FilingReaderModel {
     var riskReviewing = false
     var riskError: String?
 
+    // Dependencies & obligations (two latest 10-Ks, extracted by Claude, saved per filing)
+    var dependencyReports: [(filing: Filing, report: DependencyReport)] = []   // newest first
+    var dependencyStatus: String?
+    var dependencyError: String?
+
     private var loadTask: Task<Void, Never>?
     private var claudeTask: Task<Void, Never>?
 
@@ -240,6 +245,39 @@ final class FilingReaderModel {
                 riskError = error.localizedDescription
             }
             riskReviewing = false
+        }
+    }
+
+    /// Loads saved extractions, and with `extract` asks Claude for any of the two latest 10-Ks not yet extracted.
+    func loadDependencies(state: AppState, company: String, extract: Bool) {
+        guard dependencyStatus == nil else { return }
+        let provider = state.filings, t = ticker, store = JSONStore()
+        let analyst = state.filingAnalyst()
+        dependencyError = nil
+        dependencyStatus = "Finding annual reports…"
+        Task {
+            defer { dependencyStatus = nil }
+            do {
+                let filings = try await provider.filings(t, limit: 300)
+                let annual = filings.filter { ["10-K", "10-K405", "20-F", "40-F"].contains($0.form.uppercased()) }
+                    .sorted { $0.filedAt > $1.filedAt }.prefix(2)
+                guard !annual.isEmpty else { throw ProviderError.notFound("annual report for \(t)") }
+                var saved = await store.load([String: DependencyReport].self, from: StoreFiles.dependencies) ?? [:]
+                var out: [(Filing, DependencyReport)] = []
+                for f in annual {
+                    if let r = saved[f.accessionNumber] { out.append((f, r)); continue }
+                    guard extract else { continue }
+                    dependencyStatus = "Claude is reading the \(f.form) filed \(DateFormats.ymd.string(from: f.filedAt))…"
+                    let doc = try await provider.filingDocument(t, filing: f)
+                    let r = try await analyst.dependencies(company: company, filing: f, document: doc)
+                    saved[f.accessionNumber] = r
+                    try? await store.save(saved, to: StoreFiles.dependencies)
+                    out.append((f, r))
+                }
+                dependencyReports = out.map { (filing: $0.0, report: $0.1) }
+            } catch {
+                dependencyError = error.localizedDescription
+            }
         }
     }
 
