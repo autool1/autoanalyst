@@ -354,6 +354,8 @@ public struct AnnualFinancials: Codable, Hashable, Sendable, Identifiable {
     public var buybacks: Double?
     public var researchAndDevelopment: Double?
     public var stockBasedComp: Double?
+    /// Declared (or paid) dividends per common share for the fiscal year.
+    public var dividendsPerShare: Double?
 
     public init(fiscalYear: Int) { self.fiscalYear = fiscalYear }
 

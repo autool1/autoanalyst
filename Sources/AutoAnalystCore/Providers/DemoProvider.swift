@@ -386,6 +386,12 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
             f.epsDiluted = (f.netIncome ?? 0) / (f.sharesOutstanding ?? 1)
             f.researchAndDevelopment = rev * 0.06
             f.stockBasedComp = rev * 0.015
+            let yield = c.raw["currentDividendYieldTTM"] ?? c.raw["dividendYieldIndicatedAnnual"] ?? 0
+            if yield > 0 {
+                let dps = c.price * yield / 100 / pow(1.06, Double(5 - k))     // ~6% annual dividend growth
+                f.dividendsPerShare = (dps * 100).rounded() / 100
+                f.dividendsPaid = dps * (f.sharesOutstanding ?? 0)
+            }
             return f
         }
     }

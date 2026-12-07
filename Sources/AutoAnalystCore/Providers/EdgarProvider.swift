@@ -194,6 +194,7 @@ public enum XBRLFacts {
         (\.capex, ["PaymentsToAcquirePropertyPlantAndEquipment"], "USD", true),
         (\.dividendsPaid, ["PaymentsOfDividends", "PaymentsOfDividendsCommonStock"], "USD", true),
         (\.buybacks, ["PaymentsForRepurchaseOfCommonStock"], "USD", true),
+        (\.dividendsPerShare, ["CommonStockDividendsPerShareDeclared", "CommonStockDividendsPerShareCashPaid"], "USD/shares", true),
         (\.researchAndDevelopment, ["ResearchAndDevelopmentExpense"], "USD", true),
         (\.stockBasedComp, ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"], "USD", true),
         (\.sharesOutstanding, ["WeightedAverageNumberOfDilutedSharesOutstanding"], "shares", true),

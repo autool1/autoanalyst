@@ -32,7 +32,9 @@ struct CompanyView: View {
 
                 switch tab {
                 case .overview: OverviewSection(model: model)
-                case .financials: FinancialsSection(model: model)
+                case .financials:
+                    FinancialsSection(model: model)
+                    DividendCard(model: model)
                 case .valuation: ValuationView(company: model)
                 case .analysts: AnalystSection(model: model)
                 case .news: NewsSection(model: model)

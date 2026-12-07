@@ -986,3 +986,30 @@ final class MacroTests: XCTestCase {
         XCTAssertEqual(payrolls.last?.value ?? 0, 140, accuracy: 1)
     }
 }
+
+final class DividendTests: XCTestCase {
+    func testStreakCoverageAndScore() throws {
+        var years: [AnnualFinancials] = []
+        for (i, dps) in [1.00, 1.05, 1.10, 1.10, 1.20, 1.30].enumerated() {
+            var f = AnnualFinancials(fiscalYear: 2020 + i)
+            f.dividendsPerShare = dps
+            f.sharesOutstanding = 100
+            f.dividendsPaid = dps * 100
+            f.netIncome = 300
+            f.operatingCashFlow = 400
+            f.capex = 100
+            f.longTermDebt = 200
+            f.cash = 100
+            years.append(f)
+        }
+        let a = try XCTUnwrap(DividendAnalyzer.analyze(financials: years, bars: [], currentPrice: 40, interestCoverage: 12))
+        XCTAssertEqual(a.growthStreak, 2)                // 1.10 → 1.20 → 1.30
+        XCTAssertEqual(a.yearsWithoutCut, 6)
+        XCTAssertEqual(a.cagr5 ?? 0, (pow(1.3, 0.2) - 1) * 100, accuracy: 1e-9)
+        XCTAssertEqual(a.currentYield ?? 0, 1.3 / 40 * 100, accuracy: 1e-9)
+        XCTAssertEqual(a.years.last?.payoutRatio ?? 0, 130 / 300 * 100, accuracy: 1e-9)
+        XCTAssertEqual(a.years.last?.fcfCoverage ?? 0, 300 / 130, accuracy: 1e-9)
+        XCTAssertGreaterThan(a.safetyScore, 75)
+        XCTAssertNil(DividendAnalyzer.analyze(financials: [AnnualFinancials(fiscalYear: 2024)], bars: [], currentPrice: 10, interestCoverage: nil))
+    }
+}
