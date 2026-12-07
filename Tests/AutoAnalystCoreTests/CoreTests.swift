@@ -1013,3 +1013,59 @@ final class DividendTests: XCTestCase {
         XCTAssertNil(DividendAnalyzer.analyze(financials: [AnnualFinancials(fiscalYear: 2024)], bars: [], currentPrice: 10, interestCoverage: nil))
     }
 }
+
+final class Funds13FTests: XCTestCase {
+    func testParseNamespacedInformationTable() {
+        let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <ns1:informationTable xmlns:ns1="http://www.sec.gov/edgar/document/thirteenf/informationtable">
+          <ns1:infoTable>
+            <ns1:nameOfIssuer>APPLE INC</ns1:nameOfIssuer><ns1:titleOfClass>COM</ns1:titleOfClass><ns1:cusip>037833100</ns1:cusip>
+            <ns1:value>1000000</ns1:value><ns1:shrsOrPrnAmt><ns1:sshPrnamt>5000</ns1:sshPrnamt><ns1:sshPrnamtType>SH</ns1:sshPrnamtType></ns1:shrsOrPrnAmt>
+          </ns1:infoTable>
+          <ns1:infoTable>
+            <ns1:nameOfIssuer>APPLE INC</ns1:nameOfIssuer><ns1:titleOfClass>COM</ns1:titleOfClass><ns1:cusip>037833100</ns1:cusip>
+            <ns1:value>500000</ns1:value><ns1:shrsOrPrnAmt><ns1:sshPrnamt>2500</ns1:sshPrnamt><ns1:sshPrnamtType>SH</ns1:sshPrnamtType></ns1:shrsOrPrnAmt>
+          </ns1:infoTable>
+          <ns1:infoTable>
+            <ns1:nameOfIssuer>COCA COLA CO</ns1:nameOfIssuer><ns1:titleOfClass>COM</ns1:titleOfClass><ns1:cusip>191216100</ns1:cusip>
+            <ns1:value>200000</ns1:value><ns1:shrsOrPrnAmt><ns1:sshPrnamt>3000</ns1:sshPrnamt><ns1:sshPrnamtType>SH</ns1:sshPrnamtType></ns1:shrsOrPrnAmt>
+            <ns1:putCall>Put</ns1:putCall>
+          </ns1:infoTable>
+        </ns1:informationTable>
+        """
+        let rows = Funds13F.parseInformationTable(Data(xml.utf8), valuesInThousands: false)
+        XCTAssertEqual(rows.count, 2)
+        XCTAssertEqual(rows[0].issuer, "APPLE INC")
+        XCTAssertEqual(rows[0].value, 1_500_000)
+        XCTAssertEqual(rows[0].shares, 7_500)
+        XCTAssertEqual(rows[1].putCall, "Put")
+        let thousands = Funds13F.parseInformationTable(Data(xml.utf8), valuesInThousands: true)
+        XCTAssertEqual(thousands[0].value, 1_500_000_000)
+    }
+
+    func testTickerMatchingAndChanges() {
+        let listing = [ListedCompany(cik: 1, name: "Apple Inc.", ticker: "AAPL", exchange: "Nasdaq"),
+                       ListedCompany(cik: 2, name: "COCA COLA CO", ticker: "KO", exchange: "NYSE")]
+        func h(_ cusip: String, _ issuer: String, _ shares: Double) -> FundHolding {
+            FundHolding(cusip: cusip, issuer: issuer, titleOfClass: "COM", value: shares * 10, shares: shares, putCall: nil, ticker: nil)
+        }
+        let mapped = Funds13F.assignTickers([h("1", "APPLE INC", 100), h("2", "Coca-Cola Co", 50)], listing: listing)
+        XCTAssertEqual(mapped.map(\.ticker), ["AAPL", "KO"])
+        let prev = FundReport(cik: 1, fundName: "F", accession: "a", filedAt: Date(), period: nil, holdings: [h("1", "A", 100), h("3", "C", 10)])
+        let latest = FundReport(cik: 1, fundName: "F", accession: "b", filedAt: Date(), period: nil, holdings: [h("1", "A", 150), h("2", "B", 50)])
+        let c = Funds13F.changes(latest: latest, previous: prev)
+        XCTAssertEqual(c.first { $0.holding.cusip == "1" }?.kind, .added)
+        XCTAssertEqual(c.first { $0.holding.cusip == "2" }?.kind, .new)
+        XCTAssertEqual(c.first { $0.holding.cusip == "3" }?.kind, .exited)
+        XCTAssertEqual(c.filter { $0.kind != .exited }.reduce(0) { $0 + $1.weight }, 100, accuracy: 1e-9)
+        XCTAssertTrue(Funds13F.valuesInThousands(filedAt: DateFormats.ymd.date(from: "2022-11-14")!))
+        XCTAssertFalse(Funds13F.valuesInThousands(filedAt: DateFormats.ymd.date(from: "2024-02-14")!))
+    }
+
+    func testInformationTablePicker() {
+        let index: [String: Any] = ["directory": ["item": [["name": "primary_doc.xml", "size": "5000"], ["name": "46994.xml", "size": "90000"],
+                                                         ["name": "0001.txt", "size": "100"]]]]
+        XCTAssertEqual(EdgarProvider.informationTableName(fromIndex: index), "46994.xml")
+    }
+}

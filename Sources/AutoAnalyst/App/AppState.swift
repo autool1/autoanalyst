@@ -14,6 +14,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case journal = "Thesis Journal"
     case watchlist = "Watchlist"
     case alerts = "Alerts"
+    case funds = "Superinvestors"
     case brief = "Daily Brief"
 
     var id: String { rawValue }
@@ -30,6 +31,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .journal: return "book.closed"
         case .watchlist: return "star"
         case .alerts: return "bell"
+        case .funds: return "person.3"
         case .brief: return "newspaper"
         }
     }
@@ -51,6 +53,7 @@ final class AppState {
     private(set) var filings: any FilingsProvider = DemoProvider()
     private(set) var macro: any MacroProvider = DemoProvider()
     private(set) var earningsCalendar: any EarningsCalendarProvider = DemoProvider()
+    private(set) var fundsProvider: any FundHoldingsProvider = DemoProvider()
     private(set) var macroCalendar: any MacroCalendarProvider = DemoProvider()
     private(set) var isDemo = true
     private(set) var macroIsDemo = true
@@ -82,6 +85,7 @@ final class AppState {
     let agentModel = AgentModel()
     let monitor = Monitor()
     let macroModel = MacroDashboardModel()
+    let fundsModel = FundsModel()
     /// Per-company research notes (ticker → markdown), persisted.
     var notes: [String: String] = [:]
 
@@ -122,7 +126,7 @@ final class AppState {
 
         if forceDemo || finnhubKey.isEmpty {
             let demo = DemoProvider()
-            market = demo; prices = demo; filings = demo; earningsCalendar = demo
+            market = demo; prices = demo; filings = demo; earningsCalendar = demo; fundsProvider = demo
             isDemo = true
         } else {
             let finnhub = FinnhubProvider(apiKey: finnhubKey)
@@ -134,7 +138,9 @@ final class AppState {
             sources.append(finnhub)
             prices = FallbackPriceHistory(sources)
             let ua = "AutoAnalyst/0.1 (personal research) \(secContact)"
-            filings = EdgarProvider(userAgent: ua)
+            let edgar = EdgarProvider(userAgent: ua)
+            filings = edgar
+            fundsProvider = edgar
             isDemo = false
         }
         if forceDemo || fredKey.isEmpty {
@@ -171,6 +177,7 @@ final class AppState {
         watchlist = await store.load([String].self, from: StoreFiles.watchlist) ?? []
         notes = await store.load([String: String].self, from: StoreFiles.notes) ?? [:]
         reloadUniverse()
+        await fundsModel.load()
         await monitor.load()
         monitor.start(self)
     }

@@ -165,6 +165,52 @@ public struct EdgarProvider: FilingsProvider {
     }
 }
 
+// MARK: - 13F holdings
+
+extension EdgarProvider: FundHoldingsProvider {
+    public func fundReports(cik: Int, count: Int) async throws -> (name: String, reports: [FundReport]) {
+        try checkConfigured()
+        let obj = try await http.getJSONObject(URL(string: "https://data.sec.gov/submissions/CIK\(Self.paddedCIK(cik)).json")!)
+        let name = ((obj as? [String: Any])?["name"] as? String) ?? "CIK \(cik)"
+        let filings = try Self.parseSubmissions(obj, cik: cik, limit: 400)
+            .filter { $0.form.uppercased() == "13F-HR" || $0.form.uppercased() == "13F-HR/A" }
+        // One report per period: the original 13F-HR (amendments can be partial); an amendment only if no original is listed.
+        var byPeriod: [String: Filing] = [:]
+        for f in filings {
+            let key = f.reportDate ?? DateFormats.ymd.string(from: f.filedAt)
+            if let existing = byPeriod[key], existing.form.uppercased() == "13F-HR" { continue }
+            if f.form.uppercased() == "13F-HR" || byPeriod[key] == nil { byPeriod[key] = f }
+        }
+        let chosen = byPeriod.values.sorted { $0.filedAt > $1.filedAt }.prefix(count)
+        let listing = (try? await listedCompanies()) ?? []
+        var reports: [FundReport] = []
+        for f in chosen {
+            guard let folder = f.indexURL,
+                  let index = try? await http.getJSONObject(folder.appendingPathComponent("index.json")),
+                  let file = Self.informationTableName(fromIndex: index),
+                  let data = try? await http.get(folder.appendingPathComponent(file)) else { continue }
+            var holdings = Funds13F.parseInformationTable(data, valuesInThousands: Funds13F.valuesInThousands(filedAt: f.filedAt))
+            holdings = Funds13F.assignTickers(holdings, listing: listing)
+            reports.append(FundReport(cik: cik, fundName: name, accession: f.accessionNumber, filedAt: f.filedAt,
+                                      period: f.reportDate, holdings: holdings))
+        }
+        return (name, reports)
+    }
+
+    /// Picks the information-table XML from a 13F filing folder's index.json.
+    static func informationTableName(fromIndex obj: Any) -> String? {
+        guard let root = obj as? [String: Any], let dir = root["directory"] as? [String: Any],
+              let items = dir["item"] as? [[String: Any]] else { return nil }
+        let xmls = items.compactMap { item -> (String, Int)? in
+            guard let name = item["name"] as? String, name.lowercased().hasSuffix(".xml"), name.lowercased() != "primary_doc.xml" else { return nil }
+            let size = Int((item["size"] as? String) ?? "") ?? (item["size"] as? Int) ?? 0
+            return (name, size)
+        }
+        if let info = xmls.first(where: { $0.0.lowercased().contains("info") }) { return info.0 }
+        return xmls.max { $0.1 < $1.1 }?.0
+    }
+}
+
 public actor CIKCache {
     public static let shared = CIKCache()
     private(set) var companies: [ListedCompany]?

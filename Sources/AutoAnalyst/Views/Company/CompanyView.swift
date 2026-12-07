@@ -44,7 +44,9 @@ struct CompanyView: View {
                         tab = .reader
                     }
                 case .reader: FilingReaderView(company: model)
-                case .ownership: OwnershipSection(model: model)
+                case .ownership:
+                    HeldByFundsCard(ticker: model.ticker)
+                    OwnershipSection(model: model)
                 case .peers:
                     PeersSection(model: model)
                     SimilarCompaniesCard(model: model)

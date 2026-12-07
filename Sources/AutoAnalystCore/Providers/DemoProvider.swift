@@ -501,3 +501,29 @@ extension DemoProvider {
     }
 }
 
+// MARK: - Demo 13F
+
+extension DemoProvider: FundHoldingsProvider {
+    public func fundReports(cik: Int, count: Int) async throws -> (name: String, reports: [FundReport]) {
+        let names = ["Demo Value Partners", "Demo Growth Capital", "Demo Quality Fund"]
+        let name = names[abs(cik) % names.count]
+        var rng = SeededRandom(seed: UInt64(abs(cik)) &+ 77)
+        let picks = Self.companies.shuffled(using: &rng).prefix(14)
+        var reports: [FundReport] = []
+        for q in 0..<max(1, min(count, 4)) {
+            let filed = Date().addingTimeInterval(-Double(q) * 91 * 86_400 - 20 * 86_400)
+            let holdings: [FundHolding] = picks.enumerated().compactMap { i, c in
+                // Older quarters miss a couple of names (so the newest shows "new" positions) and have different sizes.
+                if q > 0 && i < 2 { return nil }
+                if q == 0 && i == 13 { return nil }
+                let shares = Double(1_000_000 * (14 - i)) * (1 + Double(q) * (i % 3 == 0 ? 0.25 : -0.1))
+                return FundHolding(cusip: String(format: "DEMO%05d", i), issuer: c.name.uppercased(), titleOfClass: "COM",
+                                   value: shares * c.price, shares: shares, putCall: nil, ticker: c.ticker)
+            }
+            reports.append(FundReport(cik: cik, fundName: name, accession: "demo-13f-\(cik)-\(q)", filedAt: filed,
+                                      period: DateFormats.ymd.string(from: filed.addingTimeInterval(-45 * 86_400)), holdings: holdings))
+        }
+        return (name, reports)
+    }
+}
+

@@ -15,7 +15,7 @@ struct ContentView: View {
                     }
                 }
                 Section("Library") {
-                    ForEach([SidebarItem.journal, .watchlist, .calendar, .brief]) { item in
+                    ForEach([SidebarItem.journal, .watchlist, .funds, .calendar, .brief]) { item in
                         Label(item.rawValue, systemImage: item.icon).tag(item)
                     }
                     Label(SidebarItem.alerts.rawValue, systemImage: SidebarItem.alerts.icon)
@@ -48,6 +48,7 @@ struct ContentView: View {
         case .journal: JournalView()
         case .watchlist: WatchlistView()
         case .alerts: AlertsView()
+        case .funds: FundsView()
         case .brief: BriefView()
         }
     }
