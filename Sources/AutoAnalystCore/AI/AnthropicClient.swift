@@ -99,8 +99,8 @@ public struct AnthropicClient: Sendable {
                 do {
                     let request = try makeRequest(system: system, messages: messages, schema: schema, tools: tools,
                                                   maxTokens: maxTokens, cacheConversation: cacheConversation)
-                    let (bytes, response) = try await session.bytes(for: request)
-                    let status = (response as? HTTPURLResponse)?.statusCode ?? 0
+                    let (bytes, httpResponse) = try await session.bytes(for: request)
+                    let status = (httpResponse as? HTTPURLResponse)?.statusCode ?? 0
                     if status != 200 {
                         var body = ""
                         for try await line in bytes.lines { body += line; if body.count > 4_000 { break } }

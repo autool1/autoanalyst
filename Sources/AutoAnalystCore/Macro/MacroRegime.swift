@@ -23,6 +23,10 @@ public struct YieldCurvePoint: Hashable, Sendable, Identifiable {
     public let years: Double
     public let today: Double
     public let yearAgo: Double?
+
+    public init(label: String, years: Double, today: Double, yearAgo: Double?) {
+        self.label = label; self.years = years; self.today = today; self.yearAgo = yearAgo
+    }
 }
 
 public enum MacroAnalyzer {
