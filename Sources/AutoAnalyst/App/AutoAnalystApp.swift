@@ -31,6 +31,10 @@ struct AutoAnalystApp: App {
                     .keyboardShortcut("f", modifiers: [.command, .shift])
                 Button("New Hypothesis") { state.selection = .hypothesis }
                     .keyboardShortcut("h", modifiers: [.command, .shift])
+                Button("Command Palette…") { state.showPalette.toggle() }
+                    .keyboardShortcut("k", modifiers: .command)
+                Button("Ask AutoAnalyst") { state.selection = .ask }
+                    .keyboardShortcut("j", modifiers: .command)
             }
         }
 

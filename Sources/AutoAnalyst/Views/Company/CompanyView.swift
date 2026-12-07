@@ -8,6 +8,7 @@ struct CompanyView: View {
     @State private var model: CompanyViewModel
     @State private var tab: Tab = .overview
     @State private var showDebate = false
+    @State private var showNotes = false
 
     enum Tab: String, CaseIterable, Identifiable {
         case overview = "Overview", financials = "Financials", valuation = "Valuation", analysts = "Analysts", news = "News"
@@ -68,6 +69,12 @@ struct CompanyView: View {
                     Label("Open in Hypothesis Creator", systemImage: "wand.and.stars")
                 }
                 Button {
+                    showNotes.toggle()
+                } label: {
+                    Label("Notes", systemImage: state.notes[model.ticker]?.isEmpty == false ? "note.text" : "note.text.badge.plus")
+                }
+                .help("Your research notes on this company")
+                Button {
                     showDebate = true
                 } label: {
                     Label("Bull vs bear", systemImage: "person.2.wave.2")
@@ -96,6 +103,10 @@ struct CompanyView: View {
             if case .idle = model.profile { await model.loadAll(state) }
         }
         .sheet(isPresented: $showDebate) { DebateSheet(ticker: model.ticker) }
+        .inspector(isPresented: $showNotes) {
+            NoteEditor(ticker: model.ticker, company: model)
+                .inspectorColumnWidth(min: 280, ideal: 360, max: 520)
+        }
     }
 
     private func exportReport() {

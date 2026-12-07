@@ -16,6 +16,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case watchlist = "Watchlist"
     case alerts = "Alerts"
     case funds = "Superinvestors"
+    case notebook = "Notebook"
     case brief = "Daily Brief"
 
     var id: String { rawValue }
@@ -34,6 +35,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .watchlist: return "star"
         case .alerts: return "bell"
         case .funds: return "person.3"
+        case .notebook: return "note.text"
         case .brief: return "newspaper"
         }
     }
@@ -92,6 +94,8 @@ final class AppState {
     let portfolioModel = PortfolioModel()
     /// Per-company research notes (ticker → markdown), persisted.
     var notes: [String: String] = [:]
+    var noteDates: [String: Date] = [:]
+    var showPalette = false
 
     func addToComparison(_ ticker: String) {
         let t = ticker.uppercased()
@@ -181,6 +185,7 @@ final class AppState {
         hypotheses = await store.load([SavedHypothesis].self, from: StoreFiles.hypotheses) ?? []
         watchlist = await store.load([String].self, from: StoreFiles.watchlist) ?? []
         notes = await store.load([String: String].self, from: StoreFiles.notes) ?? [:]
+        noteDates = await store.load([String: Date].self, from: "note-dates.json") ?? [:]
         reloadUniverse()
         await fundsModel.load()
         await portfolioModel.load()
@@ -207,8 +212,17 @@ final class AppState {
     }
 
     func saveNotes() {
-        let snapshot = notes
-        Task { try? await store.save(snapshot, to: StoreFiles.notes) }
+        let snapshot = notes.filter { !$0.value.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }, dates = noteDates
+        Task {
+            try? await store.save(snapshot, to: StoreFiles.notes)
+            try? await store.save(dates, to: "note-dates.json")
+        }
+    }
+
+    func setNote(_ ticker: String, _ text: String) {
+        notes[ticker] = text
+        noteDates[ticker] = Date()
+        saveNotes()
     }
 
     func saveHypotheses() {

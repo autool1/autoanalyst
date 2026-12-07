@@ -15,7 +15,7 @@ struct ContentView: View {
                     }
                 }
                 Section("Library") {
-                    ForEach([SidebarItem.journal, .watchlist, .portfolio, .funds, .calendar, .brief]) { item in
+                    ForEach([SidebarItem.journal, .notebook, .watchlist, .portfolio, .funds, .calendar, .brief]) { item in
                         Label(item.rawValue, systemImage: item.icon).tag(item)
                     }
                     Label(SidebarItem.alerts.rawValue, systemImage: SidebarItem.alerts.icon)
@@ -33,6 +33,7 @@ struct ContentView: View {
                     }
             }
         }
+        .sheet(isPresented: $state.showPalette) { CommandPalette() }
     }
 
     @ViewBuilder
@@ -50,6 +51,7 @@ struct ContentView: View {
         case .watchlist: WatchlistView()
         case .alerts: AlertsView()
         case .funds: FundsView()
+        case .notebook: NotebookView()
         case .brief: BriefView()
         }
     }
