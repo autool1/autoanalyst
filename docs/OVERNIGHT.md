@@ -8,7 +8,7 @@ Good morning! Everything is built, committed and pushed to `claude/gallant-farad
 
 - parsed every Swift file with a Swift grammar parser (all 89 files parse cleanly, but that checks syntax, not types),
 - went back through every new file looking for the usual type-checker traps (optional tuple patterns, `try?` in `async let`, mixed-type ternaries, main-actor isolation, `final` as an identifier),
-- wrote 100+ unit tests for the core logic, with expected values worked out by hand (e.g. Black–Scholes against Hull's textbook example), plus network tests that mock HTTP and Claude streaming (including the agent's tool loop).
+- wrote 94 unit tests for the core logic, with expected values worked out by hand (e.g. Black–Scholes against Hull's textbook example), plus network tests that mock HTTP and Claude streaming (including the agent's tool loop).
 
 Expect a handful of compile errors anyway. To get going:
 
