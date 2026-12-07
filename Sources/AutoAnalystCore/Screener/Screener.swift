@@ -102,9 +102,12 @@ public struct ThesisProfile: Codable, Hashable, Sendable, Identifiable {
     public var filters: CategoricalFilters
     public var createdAt: Date
     public var updatedAt: Date
+    /// Criteria on user-defined formula metrics.
+    public var customCriteria: [CustomCriterion]
 
     public init(id: UUID = UUID(), name: String, notes: String = "", criteria: [Criterion] = [],
-                filters: CategoricalFilters = .init(), createdAt: Date = Date(), updatedAt: Date = Date()) {
+                filters: CategoricalFilters = .init(), createdAt: Date = Date(), updatedAt: Date = Date(),
+                customCriteria: [CustomCriterion] = []) {
         self.id = id
         self.name = name
         self.notes = notes
@@ -112,6 +115,24 @@ public struct ThesisProfile: Codable, Hashable, Sendable, Identifiable {
         self.filters = filters
         self.createdAt = createdAt
         self.updatedAt = updatedAt
+        self.customCriteria = customCriteria
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, name, notes, criteria, filters, createdAt, updatedAt, customCriteria
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        notes = try c.decodeIfPresent(String.self, forKey: .notes) ?? ""
+        criteria = try c.decode([Criterion].self, forKey: .criteria)
+        filters = try c.decodeIfPresent(CategoricalFilters.self, forKey: .filters) ?? .init()
+        createdAt = try c.decodeIfPresent(Date.self, forKey: .createdAt) ?? Date()
+        updatedAt = try c.decodeIfPresent(Date.self, forKey: .updatedAt) ?? Date()
+        // Added later: older profiles have no custom criteria.
+        customCriteria = try c.decodeIfPresent([CustomCriterion].self, forKey: .customCriteria) ?? []
     }
 }
 
@@ -138,20 +159,50 @@ public struct ScreenResult: Hashable, Sendable, Identifiable {
 public enum Screener {
     /// Runs a profile against the universe: applies categorical filters and must-haves,
     /// then ranks the remaining companies by weighted fit score.
-    public static func run(_ profile: ThesisProfile, universe: [UniverseEntry]) -> [ScreenResult] {
+    public static func run(_ profile: ThesisProfile, universe: [UniverseEntry], customMetrics: [CustomMetric] = []) -> [ScreenResult] {
         let percentiles = SectorPercentiles(universe: universe,
                                             parameters: profile.criteria.filter { $0.mode == .sectorPercentile }.map(\.parameter))
         var results: [ScreenResult] = []
         results.reserveCapacity(universe.count)
 
+        // Custom criteria: compiled once, evaluated per company.
+        let custom: [(CustomCriterion, Formula, ClosedRange<Double>)] = profile.customCriteria.compactMap { cc in
+            guard let m = customMetrics.first(where: { $0.id == cc.metricID }), let f = try? Formula.parse(m.formula) else { return nil }
+            return (cc, f, m.bounds)
+        }
         for entry in universe where profile.filters.accepts(entry) {
-            guard let r = evaluate(entry, criteria: profile.criteria, percentiles: percentiles) else { continue }
+            guard var r = evaluate(entry, criteria: profile.criteria, percentiles: percentiles) else { continue }
+            if !custom.isEmpty {
+                guard let adjusted = applyCustom(custom, entry: entry, to: r, criteria: profile.criteria) else { continue }
+                r = adjusted
+            }
             results.append(r)
         }
         return results.sorted {
             if $0.fitScore != $1.fitScore { return $0.fitScore > $1.fitScore }
             return ($0.entry.value(.marketCap) ?? 0) > ($1.entry.value(.marketCap) ?? 0)
         }
+    }
+
+    /// Folds custom criteria into a result: recomputes the weighted fit and coverage; nil if a custom must-have fails.
+    static func applyCustom(_ custom: [(CustomCriterion, Formula, ClosedRange<Double>)], entry: UniverseEntry,
+                            to r: ScreenResult, criteria: [Criterion]) -> ScreenResult? {
+        let baseWeight = criteria.reduce(0.0) { $0 + Double($1.weight) }
+        var weighted = r.fitScore / 100 * baseWeight
+        var total = baseWeight
+        var covered = r.coverage * baseWeight
+        for (cc, formula, bounds) in custom {
+            let v = formula.evaluate(entry.values)
+            let (passed, score) = v.map { cc.score($0, bounds: bounds) } ?? (false, 0)
+            if cc.mustHave && !passed { return nil }
+            let w = Double(cc.weight)
+            guard w > 0 else { continue }
+            total += w
+            weighted += w * score
+            if v != nil { covered += w }
+        }
+        return ScreenResult(entry: entry, fitScore: total > 0 ? weighted / total * 100 : 100,
+                            coverage: total > 0 ? covered / total : 1, details: r.details)
     }
 
     /// Scores one company. Returns nil if it fails a must-have.

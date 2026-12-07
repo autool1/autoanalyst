@@ -111,7 +111,7 @@ final class Monitor {
         }
         for r in rules where r.enabled && r.kind == .screenerChange {
             guard let pid = r.profileID, let profile = app.profiles.first(where: { $0.id == pid }) else { continue }
-            snapshot.topByProfile[pid] = Screener.run(profile, universe: app.universe).prefix(r.topN).map(\.entry.ticker)
+            snapshot.topByProfile[pid] = Screener.run(profile, universe: app.universe, customMetrics: app.customMetrics).prefix(r.topN).map(\.entry.ticker)
             snapshot.profileNames[pid] = profile.name
         }
         quotes.merge(snapshot.quotes) { _, new in new }

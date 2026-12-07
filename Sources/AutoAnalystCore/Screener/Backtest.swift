@@ -100,7 +100,7 @@ public enum BacktestEngine {
     ///   - prices: ticker -> daily bars covering the whole test.
     public static func run(profile: ThesisProfile, companies: [(ticker: String, cik: Int, sector: String?)],
                            frames: [Int: [Int: AnnualFinancials]], prices: [String: [PriceBar]],
-                           fiscalYears: [Int], topN: Int, now: Date = Date()) -> BacktestResult {
+                           fiscalYears: [Int], topN: Int, customMetrics: [CustomMetric] = [], now: Date = Date()) -> BacktestResult {
         let used = profile.criteria.map(\.parameter).filter { historicalParameters.contains($0) }
         let dropped = profile.criteria.map(\.parameter).filter { !historicalParameters.contains($0) }
         var historical = profile
@@ -129,7 +129,7 @@ public enum BacktestEngine {
                 entries.append(UniverseEntry(ticker: c.ticker, name: c.ticker, sector: c.sector, values: values))
             }
             guard !forward.isEmpty else { continue }
-            let ranked = Screener.run(historical, universe: entries).filter { $0.coverage > 0.5 }
+            let ranked = Screener.run(historical, universe: entries, customMetrics: customMetrics).filter { $0.coverage > 0.5 }
             let picks = ranked.prefix(topN).map(\.entry.ticker)
             let pickReturns = Dictionary(uniqueKeysWithValues: picks.compactMap { t in forward[t].map { (t, $0) } })
             let pickReturn = pickReturns.isEmpty ? 0 : pickReturns.values.reduce(0, +) / Double(pickReturns.count)

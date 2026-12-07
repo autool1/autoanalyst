@@ -93,7 +93,7 @@ struct ScreenerView: View {
                 Button("Export results as CSV…") {
                     if let i = index {
                         let p = state.profiles[i]
-                        ArchiveActions.saveText(CSV.screenResults(Screener.run(p, universe: state.universe), profile: p), suggestedName: p.name, ext: "csv")
+                        ArchiveActions.saveText(CSV.screenResults(Screener.run(p, universe: state.universe, customMetrics: state.customMetrics), profile: p), suggestedName: p.name, ext: "csv")
                     }
                 }
                 Divider()
@@ -191,6 +191,7 @@ struct ProfileEditor: View {
                         profile.criteria.removeAll { $0.parameter == criterion.parameter }
                     }
                 }
+                CustomCriteriaEditor(profile: $profile)
             }
             .padding(12)
         }
@@ -339,7 +340,7 @@ struct ResultsList: View {
     let profile: ThesisProfile
 
     var body: some View {
-        let results = Screener.run(profile, universe: state.universe)
+        let results = Screener.run(profile, universe: state.universe, customMetrics: state.customMetrics)
         let shownCriteria = Array(profile.criteria.prefix(5))
         VStack(spacing: 0) {
             HStack {

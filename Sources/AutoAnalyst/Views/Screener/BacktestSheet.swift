@@ -111,7 +111,7 @@ struct BacktestSheet: View {
     private func start() {
         let filingsProvider = state.filings, history = state.historicalFundamentals, prices = state.prices
         let universe = state.universe.sorted { ($0.value(.marketCap) ?? 0) > ($1.value(.marketCap) ?? 0) }.prefix(universeSize)
-        let profile = self.profile, topN = self.topN
+        let profile = self.profile, topN = self.topN, customMetrics = state.customMetrics
         let lastFY = EdgarDeepSync.latestCompleteYear()
         let fiscalYears = Array((lastFY - yearsBack + 1)...lastFY)
         running = true
@@ -144,7 +144,7 @@ struct BacktestSheet: View {
                     progress = 0.4 + Double(i + 1) / Double(max(1, companies.count)) * 0.6
                 }
                 result = BacktestEngine.run(profile: profile, companies: companies, frames: frames, prices: bars,
-                                            fiscalYears: fiscalYears, topN: topN)
+                                            fiscalYears: fiscalYears, topN: topN, customMetrics: customMetrics)
                 if result?.periods.isEmpty == true { error = "Not enough overlapping price and SEC data to run the test." }
             } catch let e where e is CancellationError || Task.isCancelled {
             } catch {

@@ -105,6 +105,8 @@ final class AppState {
     /// Per-company research notes (ticker → markdown), persisted.
     var notes: [String: String] = [:]
     var noteDates: [String: Date] = [:]
+    /// User-defined formula metrics for the screener.
+    var customMetrics: [CustomMetric] = []
     var showPalette = false
     var showOnboarding = !UserDefaults.standard.bool(forKey: "onboarded")
 
@@ -197,6 +199,7 @@ final class AppState {
         watchlist = await store.load([String].self, from: StoreFiles.watchlist) ?? []
         notes = await store.load([String: String].self, from: StoreFiles.notes) ?? [:]
         noteDates = await store.load([String: Date].self, from: "note-dates.json") ?? [:]
+        customMetrics = await store.load([CustomMetric].self, from: "custom-metrics.json") ?? []
         reloadUniverse()
         await fundsModel.load()
         await portfolioModel.load()
@@ -237,6 +240,11 @@ final class AppState {
             try? await store.save(snapshot, to: StoreFiles.notes)
             try? await store.save(dates, to: "note-dates.json")
         }
+    }
+
+    func saveCustomMetrics() {
+        let snapshot = customMetrics
+        Task { try? await store.save(snapshot, to: "custom-metrics.json") }
     }
 
     func setNote(_ ticker: String, _ text: String) {

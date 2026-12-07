@@ -1360,3 +1360,37 @@ final class AutoCheckInTests: XCTestCase {
         XCTAssertEqual(due.map(\.id), [old.id])
     }
 }
+
+final class CustomMetricTests: XCTestCase {
+    func testFormulaParsingAndEvaluation() throws {
+        let f = try Formula.validate("(fcfYield - dividendYield) * 2 + max(roe, 10) / 2 ^ 1")
+        XCTAssertEqual(f.variables, ["fcfYield", "dividendYield", "roe"])
+        XCTAssertEqual(f.evaluate(["fcfYield": 8, "dividendYield": 3, "roe": 4]) ?? 0, 15, accuracy: 1e-9)   // 10 + 10/2
+        XCTAssertNil(f.evaluate(["fcfYield": 8]))                                                          // missing variable
+        XCTAssertNil(try Formula.parse("peTTM / 0").evaluate(["peTTM": 5]))
+        XCTAssertEqual(try Formula.parse("-2 ^ 2").evaluate([:]), -4)                                        // unary minus binds looser than ^
+        XCTAssertThrowsError(try Formula.validate("notAMetric + 1"))
+        XCTAssertThrowsError(try Formula.parse("(peTTM + 1"))
+        XCTAssertThrowsError(try Formula.parse("foo(1)"))
+    }
+
+    func testCustomCriteriaAffectScreening() {
+        let metric = CustomMetric(name: "Cash return", formula: "fcfYield + dividendYield", unit: .percent, lowerBound: 0, upperBound: 20, higherIsBetter: true)
+        let universe = [UniverseEntry(ticker: "HIGH", name: "High", values: ["fcfYield": 8, "dividendYield": 4]),
+                        UniverseEntry(ticker: "LOW", name: "Low", values: ["fcfYield": 1, "dividendYield": 0]),
+                        UniverseEntry(ticker: "NONE", name: "None", values: [:])]
+        var profile = ThesisProfile(name: "Cash")
+        profile.customCriteria = [CustomCriterion(metricID: metric.id, lower: 10, upper: 20, weight: 5, mustHave: false)]
+        let r = Screener.run(profile, universe: universe, customMetrics: [metric])
+        XCTAssertEqual(r.first?.entry.ticker, "HIGH")
+        XCTAssertEqual(r.first?.fitScore ?? 0, 100, accuracy: 1e-9)
+        profile.customCriteria[0].mustHave = true
+        XCTAssertEqual(Screener.run(profile, universe: universe, customMetrics: [metric]).map(\.entry.ticker), ["HIGH"])
+        // Older saved profiles (no customCriteria key) still decode.
+        let e = JSONEncoder(); e.dateEncodingStrategy = .iso8601
+        var obj = try! JSONSerialization.jsonObject(with: e.encode(ThesisProfile(name: "Old"))) as! [String: Any]
+        obj.removeValue(forKey: "customCriteria")
+        let d = JSONDecoder(); d.dateDecodingStrategy = .iso8601
+        XCTAssertEqual(try d.decode(ThesisProfile.self, from: JSONSerialization.data(withJSONObject: obj)).customCriteria, [])
+    }
+}
