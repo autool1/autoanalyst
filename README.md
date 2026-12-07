@@ -27,6 +27,7 @@ A native macOS app (SwiftUI) for researching listed companies. It brings togethe
 | **Deeper fundamentals** | **Accounting quality** (Beneish M-score, accruals, cash conversion, receivables/inventory vs sales), **capital allocation** (ROIC, uses of cash, buyback timing, dilution), **earnings reactions** (moves around results releases, net of the market), **segment & geography revenue** from XBRL detail. |
 | **Custom metrics** | Define screener parameters with formulas (e.g. `fcfYield - dividendYield`) and use them in any profile. |
 | **Notebook & palette** | Markdown notes per company (with metric snapshots), a Notebook view, and a ⌘K **command palette** for everything. |
+| **Shortcuts & Spotlight** | Shortcuts actions *Ask AutoAnalyst*, *Open Company*, *Add to Watchlist* and *Get Today's Brief* (returns the text, without opening the app); watchlist companies, hypotheses and notes in Spotlight; `autoanalyst://` links (`company/AAPL`, `ask?q=…`, `watchlist/add/AAPL`, `brief`, `search?q=…`) for any automation. |
 | **Data** | Export/import a research archive (`.autoanalyst`), CSV tables, PDF/Markdown/HTML reports; optional data folder in iCloud Drive; an **offline cache** of provider responses (faster pages, fewer rate-limited calls, last saved data when there's no connection). |
 
 Without a Finnhub key the app runs in **demo mode** with a fictional universe (tickers contain a digit), so you can try everything offline.
@@ -43,7 +44,7 @@ Requirements: macOS 14 (Sonoma) or later, Xcode 15+ (Swift 5.9+).
 scripts/build-app.sh --install
 ```
 
-This builds a release binary, assembles `build/AutoAnalyst.app` with its icon, signs it ad hoc and copies it to /Applications. Use `--universal` for an Apple-silicon + Intel build.
+This builds a release binary, assembles `build/AutoAnalyst.app` with its icon, signs it ad hoc and copies it to /Applications. With Xcode installed it also generates the App Intents metadata that Shortcuts needs; with only the Command Line Tools the app builds without Shortcuts actions (links and Spotlight still work). Use `--universal` for an Apple-silicon + Intel build.
 
 **Option C: from the terminal.**
 
@@ -78,9 +79,9 @@ Choose the model and effort in **Settings → Claude**. Opus 5.5 at *high* effor
 ## Free-data limitations, handled honestly
 
 - **Forward estimates** (projected growth, long-term growth) need paid data. These parameters are visible but disabled in the screener, with an explanation.
-- **Institutional ownership** is estimated from the SEC's quarterly 13F data set (Thesis Profiles → *Institutional ownership (13F)*, a ~100 MB download): the latest quarter's original 13F-HR reports, share positions only, with rows whose implied price is more than 3× off the median dropped as filing errors. Issuers are matched to tickers by name, so some companies (mostly foreign ADRs) get no value; amendments are ignored. Holdings are as of the last quarter-end.
-- **Insider ownership** is estimated from eight quarters of the SEC's Form 3/4/5 data sets (Thesis Profiles → *SEC data* → *Insider ownership (Form 4)*, ~70 MB): each insider's latest reported holding, common stock plus founders' convertible class shares, with joint filers grouped and duplicate descriptions counted once. Insiders who haven't filed for ~15 months are dropped, so long-term holders who rarely file can be missed (Walmart's Walton family, for example), and complex fund structures can be over-counted. Treat it as an estimate.
-- **Short interest** comes from FINRA's free twice-monthly report (*SEC & FINRA data* → *Short interest (FINRA)*, no key). Float is estimated as shares outstanding minus the Form 4 insider estimate (shares outstanding if there is none), so run the Form 4 sync first.
+- **Institutional ownership** is estimated from the SEC's quarterly 13F data set (Thesis Profiles → *SEC & FINRA data* → *Institutional ownership (13F)*, a ~100 MB download): the latest quarter's original 13F-HR reports, share positions only, with rows whose implied price is more than 3× off the median dropped as filing errors. Issuers are matched to tickers by name, so some companies (mostly foreign ADRs) get no value; amendments are ignored. Holdings are as of the last quarter-end.
+- **Insider ownership** is estimated from eight quarters of the SEC's Form 3/4/5 data sets (Thesis Profiles → *SEC & FINRA data* → *Insider ownership (Form 4)*, ~70 MB): each insider's latest reported holding, common stock plus founders' convertible class shares, with joint filers grouped and duplicate descriptions counted once. Insiders who haven't filed for ~15 months are dropped, so long-term holders who rarely file can be missed (Walmart's Walton family, for example), and complex fund structures can be over-counted. Treat it as an estimate.
+- **Short interest** comes from FINRA's free twice-monthly report (Thesis Profiles → *SEC & FINRA data* → *Short interest (FINRA)*, no key). Float is estimated as shares outstanding minus the Form 4 insider estimate (shares outstanding if there is none), so run the Form 4 sync first.
 - **Press releases** come from 8-K filings and their EX-99 exhibits.
 - **Major holders** come from 13D/13G filings, not 13F aggregation.
 - There are **no free option chains**, so options are a calculator: you enter the contract (and optionally its market price), volatility defaults to historical, and the rate comes from FRED.

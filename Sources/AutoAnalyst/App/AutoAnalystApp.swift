@@ -1,5 +1,6 @@
 import AppKit
 import AutoAnalystCore
+import CoreSpotlight
 import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
@@ -23,8 +24,22 @@ struct AutoAnalystApp: App {
             ContentView()
                 .environment(state)
                 .frame(minWidth: 1100, minHeight: 720)
-                .task { await state.load() }
+                .task {
+                    await state.load()
+                    SpotlightIndexer.shared.schedule(state)
+                }
+                .onOpenURL { url in if let link = AppLink(url: url) { state.handle(link) } }
+                .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                    if let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String,
+                       let url = URL(string: id), let link = AppLink(url: url) {
+                        state.handle(link)
+                    }
+                }
+                .onChange(of: state.watchlist) { _, _ in SpotlightIndexer.shared.schedule(state) }
+                .onChange(of: state.hypotheses) { _, _ in SpotlightIndexer.shared.schedule(state) }
+                .onChange(of: state.notes) { _, _ in SpotlightIndexer.shared.schedule(state) }
         }
+        .handlesExternalEvents(matching: ["*"])
         .commands {
             CommandGroup(after: .newItem) {
                 Button("Search…") { state.selection = .search }

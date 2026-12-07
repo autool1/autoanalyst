@@ -1,3 +1,4 @@
+import AppKit
 import AutoAnalystCore
 import Foundation
 import Observation
@@ -533,5 +534,35 @@ final class AppState {
     func openSavedHypothesis(_ h: SavedHypothesis) {
         hypothesisModel.load(h)
         selection = .hypothesis
+    }
+
+    /// Search text handed over by a link or Shortcut; SearchView takes it on appear.
+    var pendingSearch: String?
+
+    /// Runs an `autoanalyst://` link (from Shortcuts, Spotlight or another app).
+    func handle(_ link: AppLink) {
+        switch link {
+        case .company(let t):
+            selection = .search
+            path = NavigationPath()
+            openCompany(t)
+        case .ask(let q):
+            selection = .ask
+            if hasAnthropicKey { agentModel.ask(q, state: self) }
+        case .addToWatchlist(let t):
+            if !watchlist.contains(t) { toggleWatchlist(t) }
+            selection = .watchlist
+        case .hypothesis(let id):
+            selection = .journal
+            if let h = hypotheses.first(where: { $0.id == id }) { openSavedHypothesis(h) }
+        case .notes:
+            selection = .notebook
+        case .brief:
+            selection = .brief
+        case .search(let q):
+            pendingSearch = q
+            selection = .search
+        }
+        NSApplication.shared.activate(ignoringOtherApps: true)
     }
 }

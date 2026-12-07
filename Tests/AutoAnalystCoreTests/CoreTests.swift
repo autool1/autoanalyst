@@ -2090,3 +2090,26 @@ final class DependencyTests: XCTestCase {
         XCTAssertLessThan(e.count, 62_000)                         // MD&A trimmed to its share
     }
 }
+
+final class AppLinkTests: XCTestCase {
+    func testParsesEveryKindAndRoundTrips() throws {
+        let id = UUID()
+        let links: [AppLink] = [.company("AAPL"), .company("BRK-B"), .ask("Which banks look cheap? 50% & up"), .addToWatchlist("MSFT"),
+                                .hypothesis(id), .notes("NVDA"), .brief, .search("apple inc")]
+        for l in links {
+            XCTAssertEqual(AppLink(url: l.url), l, l.url.absoluteString)
+        }
+        XCTAssertEqual(AppLink.company("AAPL").url.absoluteString, "autoanalyst://company/AAPL")
+        XCTAssertEqual(AppLink(url: URL(string: "AUTOANALYST://Company/aapl")!), .company("AAPL"))
+        XCTAssertEqual(AppLink(url: URL(string: "autoanalyst://watchlist/add/tsla")!), .addToWatchlist("TSLA"))
+        XCTAssertEqual(AppLink(url: URL(string: "autoanalyst://ask?q=%20hello%20")!), .ask("hello"))
+    }
+
+    func testRejectsMalformedLinks() {
+        for s in ["https://company/AAPL", "autoanalyst://company", "autoanalyst://company/%3Cscript%3E", "autoanalyst://ask",
+                  "autoanalyst://ask?q=%20", "autoanalyst://watchlist/remove/AAPL", "autoanalyst://hypothesis/not-a-uuid",
+                  "autoanalyst://unknown", "autoanalyst://company/ABCDEFGHIJKLMNOPQ"] {
+            XCTAssertNil(AppLink(url: URL(string: s)!), s)
+        }
+    }
+}

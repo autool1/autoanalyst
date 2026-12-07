@@ -9,6 +9,12 @@ struct SearchView: View {
     @State private var error: String?
     @State private var searching = false
 
+    private func takePendingSearch() {
+        guard let q = state.pendingSearch else { return }
+        state.pendingSearch = nil
+        query = q
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if query.isEmpty {
@@ -32,6 +38,8 @@ struct SearchView: View {
         }
         .navigationTitle("Search")
         .searchable(text: $query, placement: .toolbar, prompt: "Ticker or company name")
+        .onAppear { takePendingSearch() }
+        .onChange(of: state.pendingSearch) { _, _ in takePendingSearch() }
         .task(id: query) {
             let q = query.trimmingCharacters(in: .whitespaces)
             guard !q.isEmpty else { results = []; return }

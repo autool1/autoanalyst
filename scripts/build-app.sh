@@ -39,6 +39,39 @@ cp "$BIN" "$APP/Contents/MacOS/AutoAnalyst"
 sed "s/__VERSION__/$VERSION/g" "$ROOT/Packaging/Info.plist" > "$APP/Contents/Info.plist"
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
+# Shortcuts actions (App Intents) need a metadata bundle that Xcode normally generates. Build it here
+# with Xcode's tools when they're installed; without them the app works, just without Shortcuts actions.
+# Sources/AutoAnalyst/App/Intents.swift must only depend on AutoAnalystCore: it's compiled on its own.
+build_intents_metadata() {
+  local dev sdk xcv work bindir triple
+  dev="$(xcode-select -p 2>/dev/null)" || return 1
+  xcrun --find appintentsmetadataprocessor >/dev/null 2>&1 || return 1
+  sdk="$dev/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
+  [[ -d "$sdk" ]] || sdk="$(xcrun --sdk macosx --show-sdk-path)"
+  xcv="$(/usr/libexec/PlistBuddy -c 'Print ProductBuildVersion' "$dev/../version.plist" 2>/dev/null)" || return 1
+  bindir="$(dirname "$BIN")"
+  triple="$(uname -m)-apple-macos14.0"
+  work="$(mktemp -d)"
+  echo '["AppIntent","EntityQuery","AppEntity","TransientEntity","AppEnum","AppShortcutProviding","AppShortcutsProvider","AnyResolverProviding","AppIntentsPackage","DynamicOptionsProvider"]' > "$work/protocols.json"
+  xcrun swiftc -c -Onone -wmo -parse-as-library -module-name AutoAnalyst -target "$triple" -sdk "$sdk" \
+    -I "$bindir" -I "$bindir/Modules" "$ROOT/Sources/AutoAnalyst/App/Intents.swift" -o "$work/intents.o" \
+    -Xfrontend -const-gather-protocols-file -Xfrontend "$work/protocols.json" \
+    -Xfrontend -emit-const-values-path -Xfrontend "$work/intents.swiftconstvalues" || { rm -rf "$work"; return 1; }
+  echo "$ROOT/Sources/AutoAnalyst/App/Intents.swift" > "$work/sources.txt"
+  echo "$work/intents.swiftconstvalues" > "$work/constvalues.txt"
+  xcrun appintentsmetadataprocessor --output "$APP/Contents/Resources" --toolchain-dir "$dev/Toolchains/XcodeDefault.xctoolchain" \
+    --module-name AutoAnalyst --sdk-root "$sdk" --xcode-version "$xcv" --platform-family macOS --deployment-target 14.0 \
+    --target-triple "$triple" --source-file-list "$work/sources.txt" --swift-const-vals-list "$work/constvalues.txt" \
+    --force --quiet-warnings >/dev/null 2>&1 || { rm -rf "$work"; return 1; }
+  rm -rf "$work"
+  [[ -d "$APP/Contents/Resources/Metadata.appintents" ]]
+}
+if build_intents_metadata; then
+  echo "▸ Shortcuts actions: metadata added"
+else
+  echo "  (Shortcuts actions skipped: needs Xcode's App Intents tools; links and Spotlight still work)"
+fi
+
 if command -v iconutil >/dev/null; then
   iconutil -c icns "$ROOT/Packaging/AppIcon.iconset" -o "$APP/Contents/Resources/AppIcon.icns"
 else
