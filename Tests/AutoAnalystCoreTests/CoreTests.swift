@@ -891,3 +891,30 @@ final class CalendarTests: XCTestCase {
         XCTAssertTrue(prompt.contains(ticker))
     }
 }
+
+final class DebateTests: XCTestCase {
+    func testDebateSchemasAndMarkdown() throws {
+        for schema in [DebateCase.jsonSchema, DebateRebuttal.jsonSchema, DebateVerdict.jsonSchema] {
+            XCTAssertEqual(schema["additionalProperties"] as? Bool, false)
+            let props = schema["properties"] as? [String: Any] ?? [:]
+            XCTAssertEqual(Set(schema["required"] as? [String] ?? []), Set(props.keys))
+        }
+        var r = DebateResult()
+        r.bull = DebateCase(headline: "Cheap compounder", arguments: [.init(claim: "ROE 25%", evidence: "Return on equity 25%")], whatWouldChangeMyMind: "Margin falls")
+        r.verdict = DebateVerdict(strongestBullPoint: "ROE", strongestBearPoint: "Debt", evidenceBalance: "balanced", balanceRationale: "Both fair",
+                                  cruxes: [.init(question: "Can margins hold?", whatToWatch: "Q2 gross margin")], blindSpots: [])
+        let md = DebateEngine.markdown(r, company: "Alpha")
+        XCTAssertTrue(md.contains("Evidence balanced"))
+        XCTAssertTrue(md.contains("Cheap compounder"))
+        XCTAssertTrue(md.contains("Q2 gross margin"))
+    }
+
+    func testBriefingIncludesThesisAndMetrics() async throws {
+        let demo = DemoProvider()
+        let t = DemoProvider.universe()[0].ticker
+        let ctx = try await CompanyContext.fetch(market: demo, filings: demo, ticker: t, includeAnalyst: false)
+        let b = DebateEngine.briefing(ctx, thesis: "Margins expand")
+        XCTAssertTrue(b.contains("Margins expand"))
+        XCTAssertTrue(b.contains("## Metrics"))
+    }
+}

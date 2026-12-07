@@ -7,6 +7,7 @@ struct CompanyView: View {
     @Environment(AppState.self) private var state
     @State private var model: CompanyViewModel
     @State private var tab: Tab = .overview
+    @State private var showDebate = false
 
     enum Tab: String, CaseIterable, Identifiable {
         case overview = "Overview", financials = "Financials", valuation = "Valuation", analysts = "Analysts", news = "News"
@@ -61,6 +62,12 @@ struct CompanyView: View {
                     Label("Open in Hypothesis Creator", systemImage: "wand.and.stars")
                 }
                 Button {
+                    showDebate = true
+                } label: {
+                    Label("Bull vs bear", systemImage: "person.2.wave.2")
+                }
+                .help("Two Claude analysts debate this company")
+                Button {
                     state.addToComparison(model.ticker)
                 } label: {
                     Label("Compare", systemImage: "rectangle.split.3x1")
@@ -82,6 +89,7 @@ struct CompanyView: View {
         .task {
             if case .idle = model.profile { await model.loadAll(state) }
         }
+        .sheet(isPresented: $showDebate) { DebateSheet(ticker: model.ticker) }
     }
 
     private func exportReport() {
