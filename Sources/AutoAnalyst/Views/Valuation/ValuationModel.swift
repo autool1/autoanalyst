@@ -14,6 +14,7 @@ final class ValuationModel {
     var shortRate: Double?
     var shortRateSource: String?
     var historicalVol: Double?
+    var multiples: Loadable<[MultipleHistory]> = .idle
     var prepared = false
 
     // Options
@@ -41,12 +42,17 @@ final class ValuationModel {
         async let ten = Self.attempt { try await macro.latest(.treasury10Y) }
         async let bill = Self.attempt { try await macro.latest(.treasury3M) }
         async let ff = Self.attempt { try await macro.latest(.fedFunds) }
-        async let bars = Self.attempt { try await prices.history(t, from: Date().addingTimeInterval(-400 * 86_400), to: Date()) }
+        async let bars = Self.attempt { try await prices.history(t, from: Date().addingTimeInterval(-3_660 * 86_400), to: Date()) }
         riskFree10Y = (await ten)?.value
         let billRate = (await bill)?.value, fedFunds = (await ff)?.value
         shortRate = billRate ?? fedFunds
         shortRateSource = billRate != nil ? "3-month Treasury bill (FRED)" : (fedFunds != nil ? "effective fed funds rate (FRED)" : nil)
-        historicalVol = (await bars).flatMap { BlackScholes.historicalVolatility($0, window: 63) }
+        let priceBars = await bars ?? []
+        historicalVol = BlackScholes.historicalVolatility(priceBars, window: 63)
+        let history = ValuationHistory.compute(financials: company.financials.value ?? [], bars: priceBars)
+        multiples = history.isEmpty
+            ? .failed("Not enough SEC annual data or price history to build valuation history.")
+            : .loaded(history)
 
         let price = company.quote?.price
         let metrics = company.metrics.value ?? [:]

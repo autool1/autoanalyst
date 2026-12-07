@@ -769,3 +769,39 @@ final class RiskDiffTests: XCTestCase {
         XCTAssertTrue(prompt.contains("Added paragraphs"))
     }
 }
+
+final class ValuationHistoryTests: XCTestCase {
+    func testMultiplesUseOnlyPublishedFundamentals() throws {
+        let cal = Calendar(identifier: .gregorian)
+        var years: [AnnualFinancials] = []
+        for (y, eps) in [(2021, 2.0), (2022, 4.0), (2023, 5.0)] {
+            var f = AnnualFinancials(fiscalYear: y)
+            f.epsDiluted = eps
+            f.revenue = 1_000
+            f.sharesOutstanding = 10
+            f.operatingCashFlow = 120
+            f.capex = 20
+            years.append(f)
+        }
+        // Flat $100 price from mid-2022 to end of 2024.
+        let start = cal.date(from: DateComponents(year: 2022, month: 6, day: 1))!
+        let bars = (0..<940).map { i in
+            PriceBar(date: start.addingTimeInterval(Double(i) * 86_400), open: 100, high: 100, low: 100, close: 100, volume: 0)
+        }
+        let h = ValuationHistory.compute(financials: years, bars: bars)
+        let pe = try XCTUnwrap(h.first { $0.multiple == .pe })
+        // Before mid-March 2023 the FY2021 EPS (2.0) applies: P/E 50; then FY2022 (4.0): 25; from mid-March 2024 FY2023: 20.
+        let june2022 = try XCTUnwrap(pe.points.first)
+        XCTAssertEqual(june2022.value, 50, accuracy: 1e-9)
+        let mid2023 = try XCTUnwrap(pe.points.first { cal.component(.year, from: $0.date) == 2023 && cal.component(.month, from: $0.date) == 8 })
+        XCTAssertEqual(mid2023.value, 25, accuracy: 1e-9)
+        XCTAssertEqual(pe.current ?? 0, 20, accuracy: 1e-9)
+        XCTAssertLessThan(pe.currentPercentile ?? 100, 40)
+        XCTAssertGreaterThan(pe.cheapness ?? 0, 60)
+        let ps = try XCTUnwrap(h.first { $0.multiple == .ps })
+        XCTAssertEqual(ps.current ?? 0, 1.0, accuracy: 1e-9)          // 100 × 10 / 1000
+        let fy = try XCTUnwrap(h.first { $0.multiple == .fcfYield })
+        XCTAssertEqual(fy.current ?? 0, 10, accuracy: 1e-9)           // 100 / 1000
+        XCTAssertNil(h.first { $0.multiple == .pb })                  // no equity data
+    }
+}

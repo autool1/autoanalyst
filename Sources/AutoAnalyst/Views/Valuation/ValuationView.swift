@@ -14,6 +14,7 @@ struct ValuationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             DisclaimerBanner()
+            HistoryCard(model: v)
             DCFCard(model: v, price: price)
             OptionsCard(model: v, spot: price)
         }
@@ -336,6 +337,81 @@ private struct StrategySection: View {
                 .chartYAxisLabel("Profit / loss ($)")
                 .frame(minWidth: 320, minHeight: 220)
             }
+        }
+    }
+}
+
+// MARK: - Valuation vs its own history
+
+@MainActor
+private struct HistoryCard: View {
+    let model: ValuationModel
+    @State private var selected: HistoricalMultiple = .pe
+
+    var body: some View {
+        SectionCard(title: "Valuation vs its own history",
+                    subtitle: "Monthly multiples from SEC annual reports (assumed public ~75 days after a December year-end) and daily prices.") {
+            switch model.multiples {
+            case .idle, .loading:
+                ProgressView().frame(maxWidth: .infinity, minHeight: 60)
+            case .failed(let m):
+                Label(m, systemImage: "info.circle").foregroundStyle(.secondary)
+            case .loaded(let all):
+                tiles(all)
+                if let h = all.first(where: { $0.multiple == selected }) ?? all.first {
+                    chart(h)
+                    Text(h.multiple.help).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+    }
+
+    private func tiles(_ all: [MultipleHistory]) -> some View {
+        HStack(spacing: 10) {
+            ForEach(all) { h in
+                Button {
+                    selected = h.multiple
+                } label: {
+                    VStack(alignment: .leading, spacing: 3) {
+                        Text(h.multiple.rawValue).font(.caption.weight(.semibold))
+                        Text(h.current.map(h.multiple.format) ?? "–").font(.title3.monospacedDigit())
+                        Text("median \(h.multiple.format(h.median))").font(.caption2).foregroundStyle(.secondary)
+                        if let c = h.cheapness {
+                            Text(c >= 60 ? "cheap vs history" : (c <= 40 ? "rich vs history" : "mid-range"))
+                                .font(.caption2.weight(.semibold))
+                                .foregroundStyle(c >= 60 ? Color.green : (c <= 40 ? Color.orange : Color.secondary))
+                        }
+                    }
+                    .padding(8)
+                    .frame(minWidth: 96, alignment: .leading)
+                    .background((h.multiple == selected ? Color.accentColor.opacity(0.14) : Color.secondary.opacity(0.07)),
+                                in: RoundedRectangle(cornerRadius: 8))
+                }
+                .buttonStyle(.plain)
+            }
+        }
+    }
+
+    private func chart(_ h: MultipleHistory) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            if let v = h.verdict { Text(v).font(.callout.weight(.medium)) }
+            Chart {
+                RectangleMark(xStart: .value("Start", h.points.first?.date ?? Date()), xEnd: .value("End", h.points.last?.date ?? Date()),
+                              yStart: .value("p25", h.p25), yEnd: .value("p75", h.p75))
+                    .foregroundStyle(Color.accentColor.opacity(0.08))
+                RuleMark(y: .value("Median", h.median))
+                    .foregroundStyle(.secondary)
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    .annotation(position: .top, alignment: .leading) { Text("median").font(.caption2).foregroundStyle(.secondary) }
+                ForEach(h.points) { p in
+                    LineMark(x: .value("Date", p.date), y: .value(h.multiple.rawValue, Swift.min(p.value, h.max * 1.5)))
+                        .foregroundStyle(Color.accentColor)
+                }
+            }
+            .chartYScale(domain: .automatic(includesZero: false))
+            .frame(height: 200)
+            Text("Shaded band: middle 50% of the history. Extreme values are clipped for readability.")
+                .font(.caption2).foregroundStyle(.tertiary)
         }
     }
 }
