@@ -30,7 +30,7 @@ swift test
 
 Then either open `Package.swift` in Xcode and press Run, or build the app bundle with `scripts/build-app.sh --install`. The quickest way to fix whatever errors turn up is a Claude Code session running **on the Mac** in the project folder: it can compile, read the errors and fix them in a loop. Alternatively, paste the errors here.
 
-About Remote Control: all four of your folders (including "klaudiusz kodiusz") are listed, but the Mac reports them as not offered to cloud sessions. Check **Claude desktop app → Settings → Claude Code → Remote Control**, update the app, and make sure the folder isn't inside a hidden folder or ~/Library. Also, a Mac can't attach to this session while my scheduled wake-ups are still pending (06:06 and 11:11 UTC); they're one-shot and disappear once they fire.
+About Remote Control: all four of your folders (including "klaudiusz kodiusz") are listed, but the Mac reports them as not offered to cloud sessions. Check **Claude desktop app → Settings → Claude Code → Remote Control**, update the app, and make sure the folder isn't inside a hidden folder or ~/Library. Also, a Mac can't attach to this session while my scheduled wake-ups are still pending (06:06 and 11:11 UTC); they're one-shot and disappear once they fire. If you want to connect the Mac sooner, tell me to delete them.
 
 ## What was built tonight
 
@@ -48,7 +48,7 @@ About Remote Control: all four of your folders (including "klaudiusz kodiusz") a
 
 - **Sector context** in the filing reader comes from your locally synced universe (the free tier has no industry-average endpoint). When a quarter is compared with peers' TTM figures, the app says so instead of hiding it.
 - **Explain-a-number** sends only the relevant passages, not the whole filing, to keep it fast and cheap. **Ask** and **Summarise** send the filing (capped at about 350k characters, with MD&A, risk factors and press releases first) and mark it for prompt caching.
-- **Options rate** defaults to the effective fed funds rate. FRED's 3-month T-bill isn't wired up as a series yet; fed funds is close enough for a calculator, and you can type your own.
+- **Options rate** defaults to the 3-month Treasury bill yield from FRED (falling back to fed funds); you can type your own.
 - **Watchlist scenario** is capped at 25 companies per call to keep answers detailed.
 - **Check-in reviews** never include analyst opinions, for the same independence as projections.
 - All SwiftUI views are now `@MainActor` to avoid isolation errors on macOS 14's SDK.
@@ -65,7 +65,7 @@ About Remote Control: all four of your folders (including "klaudiusz kodiusz") a
 ## What I'd do next
 
 - Compile and fix (see top).
-- Add FRED `DGS3MO` for the options rate, and a peer set for each company (Finnhub peers) as an alternative to whole-sector context in the filing reader.
+- A peer set for each company (Finnhub peers) as an alternative to whole-sector context in the filing reader.
 - Segment data from XBRL (revenue by segment and geography) in the filing reader.
 - 13F aggregation for institutional ownership (free, but heavy), which would enable the ownership parameters.
 - Global coverage (phase 2 of the plan): non-US listings through Finnhub plus Stooq prices; EDGAR features already handle 20-F/40-F filers.

@@ -74,7 +74,7 @@ public enum MacroTransform: String, Codable, Sendable {
 
 /// Macro series used as baselines in the Hypothesis Creator.
 public enum MacroSeries: String, CaseIterable, Codable, Sendable, Identifiable {
-    case fedFunds, treasury10Y, treasury2Y, curve2s10s, cpiInflation, unemployment, payrolls
+    case fedFunds, treasury3M, treasury10Y, treasury2Y, curve2s10s, cpiInflation, unemployment, payrolls
     case realGDPGrowth, wtiOil, natGas, copper, vix, highYieldSpread, dollarIndex
 
     public var id: String { rawValue }
@@ -84,6 +84,7 @@ public enum MacroSeries: String, CaseIterable, Codable, Sendable, Identifiable {
         case .fedFunds: return "DFF"
         case .treasury10Y: return "DGS10"
         case .treasury2Y: return "DGS2"
+        case .treasury3M: return "DGS3MO"
         case .curve2s10s: return "T10Y2Y"
         case .cpiInflation: return "CPIAUCSL"
         case .unemployment: return "UNRATE"

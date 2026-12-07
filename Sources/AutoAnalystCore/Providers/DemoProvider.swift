@@ -390,6 +390,7 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
         case .fedFunds: v = 3.9
         case .treasury10Y: v = 4.2
         case .treasury2Y: v = 3.8
+        case .treasury3M: v = 3.7
         case .curve2s10s: v = 0.4
         case .cpiInflation: v = 2.8
         case .unemployment: v = 4.3

@@ -216,8 +216,8 @@ private struct OptionsCard: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             row("Risk-free rate (%)", value: $model.ratePct, range: 0...10, step: 0.05, format: "%.2f")
-            if model.shortRate != nil {
-                Text("Default: effective fed funds rate from FRED.").font(.caption).foregroundStyle(.secondary)
+            if let source = model.shortRateSource {
+                Text("Default: \(source).").font(.caption).foregroundStyle(.secondary)
             }
             row("Dividend yield (%)", value: $model.dividendPct, range: 0...10, step: 0.05, format: "%.2f")
         }

@@ -12,6 +12,7 @@ final class ValuationModel {
     var dcfNote: String?
     var riskFree10Y: Double?
     var shortRate: Double?
+    var shortRateSource: String?
     var historicalVol: Double?
     var prepared = false
 
@@ -38,10 +39,13 @@ final class ValuationModel {
         prepared = true
         let macro = state.macro, prices = state.prices, t = ticker
         async let ten = Self.attempt { try await macro.latest(.treasury10Y) }
+        async let bill = Self.attempt { try await macro.latest(.treasury3M) }
         async let ff = Self.attempt { try await macro.latest(.fedFunds) }
         async let bars = Self.attempt { try await prices.history(t, from: Date().addingTimeInterval(-400 * 86_400), to: Date()) }
         riskFree10Y = (await ten)?.value
-        shortRate = (await ff)?.value
+        let billRate = (await bill)?.value, fedFunds = (await ff)?.value
+        shortRate = billRate ?? fedFunds
+        shortRateSource = billRate != nil ? "3-month Treasury bill (FRED)" : (fedFunds != nil ? "effective fed funds rate (FRED)" : nil)
         historicalVol = (await bars).flatMap { BlackScholes.historicalVolatility($0, window: 63) }
 
         let price = company.quote?.price
