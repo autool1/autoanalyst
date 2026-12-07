@@ -96,6 +96,7 @@ final class AppState {
     var notes: [String: String] = [:]
     var noteDates: [String: Date] = [:]
     var showPalette = false
+    var showOnboarding = !UserDefaults.standard.bool(forKey: "onboarded")
 
     func addToComparison(_ ticker: String) {
         let t = ticker.uppercased()

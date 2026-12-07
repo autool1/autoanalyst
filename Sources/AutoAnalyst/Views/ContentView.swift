@@ -34,6 +34,7 @@ struct ContentView: View {
             }
         }
         .sheet(isPresented: $state.showPalette) { CommandPalette() }
+        .sheet(isPresented: $state.showOnboarding) { OnboardingView() }
     }
 
     @ViewBuilder

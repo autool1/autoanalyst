@@ -1,3 +1,4 @@
+import AppKit
 import AutoAnalystCore
 import SwiftUI
 
@@ -139,7 +140,9 @@ struct DataSourcesSettings: View {
             }
             Section {
                 Toggle("Use demo data even when keys are set", isOn: $state.forceDemo)
+                Button("Run setup assistant again…") { state.showOnboarding = true }
             }
+            DataFolderSection()
         }
         .formStyle(.grouped)
     }
@@ -184,6 +187,8 @@ struct SecretField: View {
     let key: SecretKey
     @State private var value = ""
     @State private var saved = false
+    @State private var check: KeyCheck?
+    @State private var checking = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -198,6 +203,21 @@ struct SecretField: View {
                 .disabled(value.isEmpty && state.secrets.get(key) == nil)
             }
             HStack {
+                Button(checking ? "Testing…" : "Test") {
+                    let v = value.trimmingCharacters(in: .whitespacesAndNewlines), k = key
+                    checking = true
+                    Task {
+                        check = await SecretField.validate(k, v)
+                        checking = false
+                    }
+                }
+                .buttonStyle(.link).font(.caption)
+                .disabled(value.isEmpty || checking)
+                if let check {
+                    Label(check.message, systemImage: check.isOK ? "checkmark.circle.fill" : "xmark.octagon.fill")
+                        .font(.caption).foregroundStyle(check.isOK ? Color.green : Color.red).lineLimit(1)
+                }
+                Spacer()
                 Link("Get a key", destination: key.signupURL).font(.caption)
                 if state.secrets.get(key) != nil {
                     Text("· key stored").font(.caption).foregroundStyle(.secondary)
@@ -211,6 +231,64 @@ struct SecretField: View {
             }
         }
         .onAppear { value = state.secrets.get(key) ?? "" }
-        .onChange(of: value) { saved = false }
+        .onChange(of: value) { saved = false; check = nil }
+    }
+
+    nonisolated static func validate(_ key: SecretKey, _ value: String) async -> KeyCheck {
+        switch key {
+        case .finnhub: return await KeyValidator.finnhub(value)
+        case .fred: return await KeyValidator.fred(value)
+        case .tiingo: return await KeyValidator.tiingo(value)
+        case .anthropic: return await KeyValidator.anthropic(value)
+        }
+    }
+}
+
+
+/// Lets the user keep journal, profiles, notes and portfolio in another folder (e.g. iCloud Drive) to sync between Macs.
+@MainActor
+struct DataFolderSection: View {
+    @State private var message: String?
+    @State private var folder = JSONStore.configuredDirectory
+
+    var body: some View {
+        Section {
+            LabeledContent("Folder") { Text(folder.path).font(.caption).lineLimit(2).truncationMode(.middle) }
+            HStack {
+                Button("Choose folder…") { choose() }
+                if UserDefaults.standard.string(forKey: JSONStore.customFolderKey) != nil {
+                    Button("Use default") {
+                        UserDefaults.standard.removeObject(forKey: JSONStore.customFolderKey)
+                        folder = JSONStore.defaultDirectory
+                        message = "Restart AutoAnalyst to switch back to the default folder."
+                    }
+                }
+                Button("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([folder]) }
+            }
+            if let message { Text(message).font(.caption).foregroundStyle(.secondary) }
+        } header: {
+            Text("Data folder")
+        } footer: {
+            Text("Thesis profiles, journal, notes, watchlist, alerts and the paper portfolio are plain JSON files. Put them in iCloud Drive to share between your Macs (use one Mac at a time). API keys stay in the Keychain.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+
+    private func choose() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.canCreateDirectories = true
+        panel.prompt = "Use this folder"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let current = JSONStore.configuredDirectory
+        do {
+            let copied = try JSONStore.copyData(from: current, to: url)
+            UserDefaults.standard.set(url.path, forKey: JSONStore.customFolderKey)
+            folder = url
+            message = "Copied \(copied) files. Restart AutoAnalyst to start using the new folder."
+        } catch {
+            message = "Couldn't copy your data: \(error.localizedDescription)"
+        }
     }
 }

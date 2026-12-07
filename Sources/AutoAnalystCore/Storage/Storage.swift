@@ -7,15 +7,38 @@ import Security
 public actor JSONStore {
     public let directory: URL
 
-    public init(directory: URL? = nil) {
-        if let directory {
-            self.directory = directory
-        } else {
-            let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
-                ?? URL(fileURLWithPath: NSTemporaryDirectory())
-            self.directory = base.appendingPathComponent("AutoAnalyst", isDirectory: true)
+    /// UserDefaults key for a custom data folder (e.g. in iCloud Drive), applied at launch.
+    public static let customFolderKey = "dataFolderPath"
+
+    public static var defaultDirectory: URL {
+        let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
+            ?? URL(fileURLWithPath: NSTemporaryDirectory())
+        return base.appendingPathComponent("AutoAnalyst", isDirectory: true)
+    }
+
+    public static var configuredDirectory: URL {
+        if let path = UserDefaults.standard.string(forKey: customFolderKey), !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
         }
+        return defaultDirectory
+    }
+
+    public init(directory: URL? = nil) {
+        self.directory = directory ?? Self.configuredDirectory
         try? FileManager.default.createDirectory(at: self.directory, withIntermediateDirectories: true)
+    }
+
+    /// Copies every JSON file from one data folder to another (existing files are replaced).
+    public static func copyData(from: URL, to: URL) throws -> Int {
+        let fm = FileManager.default
+        try fm.createDirectory(at: to, withIntermediateDirectories: true)
+        let files = try fm.contentsOfDirectory(at: from, includingPropertiesForKeys: nil).filter { $0.pathExtension == "json" }
+        for f in files {
+            let dest = to.appendingPathComponent(f.lastPathComponent)
+            if fm.fileExists(atPath: dest.path) { try fm.removeItem(at: dest) }
+            try fm.copyItem(at: f, to: dest)
+        }
+        return files.count
     }
 
     private static let encoder: JSONEncoder = {
