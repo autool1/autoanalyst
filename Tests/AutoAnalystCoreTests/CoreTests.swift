@@ -1893,3 +1893,72 @@ final class ShortInterestTests: XCTestCase {
                        DemoProvider.universe().count)
     }
 }
+
+final class PortfolioPerformanceTests: XCTestCase {
+    let cal = Calendar(identifier: .gregorian)
+    func d(_ s: String) -> Date { DateFormats.ymd.date(from: s)! }
+    func bars(_ closes: [(String, Double)]) -> [PriceBar] {
+        closes.map { PriceBar(date: d($0.0), open: $0.1, high: $0.1, low: $0.1, close: $0.1, volume: 0) }
+    }
+
+    func testRecordSnapshotSeedsCollapsesSameDayAndUndoes() {
+        var p = PaperPortfolio(positions: [PaperPosition(ticker: "AAA", shares: 10, addedAt: d("2026-01-05"))], cash: 100)
+        p.recordSnapshot(now: d("2026-01-05").addingTimeInterval(3_600), calendar: cal)
+        XCTAssertEqual(p.snapshots.count, 1)                          // seeded; nothing changed since
+        p.positions[0].shares = 12
+        p.recordSnapshot(now: d("2026-02-01"), calendar: cal)
+        p.positions[0].shares = 15                                    // same day: replaces, doesn't add
+        p.recordSnapshot(now: d("2026-02-01").addingTimeInterval(600), calendar: cal)
+        XCTAssertEqual(p.snapshots.map { $0.shares["AAA"] }, [10, 15])
+        p.positions[0].shares = 10                                    // back to before, same day: change undone
+        p.recordSnapshot(now: d("2026-02-01").addingTimeInterval(1_200), calendar: cal)
+        XCTAssertEqual(p.snapshots.count, 1)
+    }
+
+    func testOlderPortfolioDecodesAndSeedsFromAddedDates() throws {
+        let p = PaperPortfolio(positions: [PaperPosition(ticker: "AAA", shares: 1, addedAt: d("2026-01-05")),
+                                           PaperPosition(ticker: "BBB", shares: 2, addedAt: d("2026-03-01")),
+                                           PaperPosition(ticker: "ZERO", shares: 0, addedAt: d("2025-01-01"))])
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(p)) as? [String: Any])
+        obj["snapshots"] = nil
+        let old = try JSONDecoder().decode(PaperPortfolio.self, from: JSONSerialization.data(withJSONObject: obj))
+        XCTAssertEqual(old.snapshots, [])
+        let seeded = old.effectiveSnapshots
+        XCTAssertEqual(seeded.count, 2)
+        XCTAssertEqual(seeded[0].shares, ["AAA": 1])
+        XCTAssertEqual(seeded[1].shares, ["AAA": 1, "BBB": 2])
+    }
+
+    func testTimeWeightedReturnIgnoresAddedMoneyAndTracksBenchmark() throws {
+        // AAA: 10 → 11 → 11 → 12.1. On day 2 the position doubles (new money), which must not count as a gain.
+        let history = ["AAA": bars([("2026-03-02", 10), ("2026-03-03", 11), ("2026-03-04", 11), ("2026-03-05", 12.1)])]
+        let spy = bars([("2026-03-02", 500), ("2026-03-03", 505), ("2026-03-04", 510), ("2026-03-05", 515)])
+        let snaps = [HoldingsSnapshot(date: d("2026-03-02"), shares: ["AAA": 10], cash: 0),
+                     HoldingsSnapshot(date: d("2026-03-04").addingTimeInterval(3_600), shares: ["AAA": 20], cash: 0)]
+        let s = PerformanceAnalyzer.analyze(snapshots: snaps, history: history, benchmark: spy)
+        XCTAssertEqual(s.points.map(\.value), [100, 110, 220, 242])
+        XCTAssertEqual(try XCTUnwrap(s.totalReturn), 21, accuracy: 1e-9)        // 10% then 0% then 10%
+        XCTAssertEqual(try XCTUnwrap(s.benchmarkReturn), 3, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(s.excessReturn), 18, accuracy: 1e-9)
+        XCTAssertEqual(try XCTUnwrap(s.maxDrawdown), 0, accuracy: 1e-9)
+        let decision = try XCTUnwrap(s.decisions.first)
+        XCTAssertEqual(decision.ticker, "AAA")
+        XCTAssertEqual(decision.sharesChange, 10)
+        XCTAssertEqual(decision.priceThen, 11)
+        XCTAssertEqual(decision.impact, 10 * (12.1 - 11), accuracy: 1e-9)
+    }
+
+    func testDrawdownSellDecisionAndFallbackCalendar() throws {
+        let history = ["AAA": bars([("2026-03-02", 10), ("2026-03-03", 8), ("2026-03-04", 9), ("2026-03-05", 12)])]
+        let snaps = [HoldingsSnapshot(date: d("2026-03-02"), shares: ["AAA": 10], cash: 50),
+                     HoldingsSnapshot(date: d("2026-03-03").addingTimeInterval(3_600), shares: ["AAA": 4], cash: 98)]
+        let s = PerformanceAnalyzer.analyze(snapshots: snaps, history: history, benchmark: [])   // no SPY: holdings' dates
+        XCTAssertEqual(s.points.count, 4)
+        XCTAssertNil(s.benchmarkReturn)
+        XCTAssertEqual(try XCTUnwrap(s.maxDrawdown), (130.0 / 150.0 - 1) * 100, accuracy: 1e-9)  // 150 → 130 on day 2
+        let sold = try XCTUnwrap(s.decisions.first)
+        XCTAssertEqual(sold.sharesChange, -6)
+        XCTAssertEqual(sold.impact, -6 * (12 - 8), accuracy: 1e-9)    // sold at 8, now 12: selling missed 24
+        XCTAssertEqual(PerformanceAnalyzer.tickers(snaps), ["AAA"])
+    }
+}

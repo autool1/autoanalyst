@@ -24,11 +24,25 @@ public struct PaperPortfolio: Codable, Hashable, Sendable {
     public var name: String
     public var positions: [PaperPosition]
     public var cash: Double
+    /// Holdings over time, recorded when they change (for performance tracking).
+    public var snapshots: [HoldingsSnapshot]
 
-    public init(name: String = "Paper portfolio", positions: [PaperPosition] = [], cash: Double = 0) {
+    public init(name: String = "Paper portfolio", positions: [PaperPosition] = [], cash: Double = 0, snapshots: [HoldingsSnapshot] = []) {
         self.name = name
         self.positions = positions
         self.cash = cash
+        self.snapshots = snapshots
+    }
+
+    enum CodingKeys: String, CodingKey { case name, positions, cash, snapshots }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        name = try c.decode(String.self, forKey: .name)
+        positions = try c.decode([PaperPosition].self, forKey: .positions)
+        cash = try c.decode(Double.self, forKey: .cash)
+        // Added later: older portfolios have no history.
+        snapshots = try c.decodeIfPresent([HoldingsSnapshot].self, forKey: .snapshots) ?? []
     }
 }
 

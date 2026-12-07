@@ -13,6 +13,8 @@ final class PortfolioModel {
     var history: [String: [PriceBar]] = [:]
     var analytics: PortfolioAnalytics?
     var loading = false
+    var performance: PerformanceSummary?
+    var performanceLoading = false
 
     // Stress test
     var preset: MacroPreset = MacroPreset.all[1]
@@ -28,6 +30,7 @@ final class PortfolioModel {
     }
 
     func save() {
+        portfolio.recordSnapshot()
         let p = portfolio, store = self.store
         Task { try? await store.save(p, to: StoreFiles.portfolio) }
     }
@@ -55,6 +58,23 @@ final class PortfolioModel {
             }
         }
         recompute(state)
+    }
+
+    /// Daily value since the first recorded holdings, time-weighted, against SPY.
+    func loadPerformance(_ state: AppState) async {
+        let snaps = portfolio.effectiveSnapshots
+        guard let first = snaps.first else { performance = nil; return }
+        performanceLoading = performance == nil
+        defer { performanceLoading = false }
+        let prices = state.prices
+        let from = first.date.addingTimeInterval(-7 * 86_400), to = Date()
+        var history: [String: [PriceBar]] = [:]
+        for t in PerformanceAnalyzer.tickers(snaps) {
+            history[t] = (try? await prices.history(t, from: from, to: to)) ?? []
+        }
+        let benchmark = (try? await prices.history("SPY", from: from, to: to)) ?? []
+        guard !Task.isCancelled else { return }        // a newer load (after another edit) is under way
+        performance = PerformanceAnalyzer.analyze(snapshots: snaps, history: history, benchmark: benchmark)
     }
 
     func recompute(_ state: AppState) {
@@ -125,6 +145,7 @@ struct PortfolioView: View {
                                                              .merging(model.metrics[h.ticker] ?? [:]) { _, fresh in fresh })
                                        },
                                        universe: state.universe)
+                    performanceCard
                     stressCard(a)
                 }
             }
@@ -149,6 +170,7 @@ struct PortfolioView: View {
             }
         }
         .task { await model.refresh(state) }
+        .task(id: model.portfolio.effectiveSnapshots) { await model.loadPerformance(state) }
     }
 
     private var positionsCard: some View {
@@ -208,6 +230,62 @@ struct PortfolioView: View {
         model.save()
         newTicker = ""; newShares = ""; newCost = ""
         Task { await model.refresh(state) }
+    }
+
+    private struct IndexPoint: Identifiable {
+        let id = UUID()
+        let date: Date
+        let value: Double
+        let series: String
+    }
+
+    @ViewBuilder private var performanceCard: some View {
+        SectionCard(title: "Performance over time",
+                    subtitle: "Time-weighted, so adding or removing money doesn't count as gains. Compared with the S&P 500 (SPY).") {
+            if model.performanceLoading {
+                ProgressView().controlSize(.small)
+            } else if let p = model.performance, p.points.count >= 2 {
+                HStack(spacing: 10) {
+                    StatTile(title: "Portfolio", value: Fmt.percent(p.totalReturn), tint: Fmt.change(p.totalReturn))
+                    StatTile(title: "S&P 500 (SPY)", value: Fmt.percent(p.benchmarkReturn), tint: Fmt.change(p.benchmarkReturn))
+                    StatTile(title: "Difference", value: Fmt.percent(p.excessReturn), tint: Fmt.change(p.excessReturn))
+                    StatTile(title: "Max drawdown", value: p.maxDrawdown.map { String(format: "%.1f%%", $0) } ?? "–", tint: .red)
+                    StatTile(title: "Since", value: p.points.first.map { Fmt.date($0.date) } ?? "–")
+                }
+                let series = p.points.map { IndexPoint(date: $0.date, value: $0.portfolioIndex, series: "Portfolio") }
+                    + p.points.compactMap { pt in pt.benchmarkIndex.map { IndexPoint(date: pt.date, value: $0, series: "S&P 500") } }
+                Chart(series) { pt in
+                    LineMark(x: .value("Date", pt.date), y: .value("Growth of 100", pt.value), series: .value("Series", pt.series))
+                        .foregroundStyle(by: .value("Series", pt.series))
+                }
+                .chartForegroundStyleScale(["Portfolio": Color.accentColor, "S&P 500": Color.secondary])
+                .chartYScale(domain: .automatic(includesZero: false))
+                .frame(height: 220)
+                if !p.decisions.isEmpty {
+                    Text("Your changes, and what they've done since").font(.callout.weight(.semibold)).padding(.top, 4)
+                    ForEach(p.decisions.prefix(12)) { d in
+                        HStack {
+                            Text(Fmt.date(d.date)).frame(width: 100, alignment: .leading)
+                            Text(d.ticker).font(.callout.monospaced().weight(.semibold)).frame(width: 70, alignment: .leading)
+                            Text(d.sharesChange > 0 ? String(format: "Added %g", d.sharesChange) : String(format: "Sold %g", -d.sharesChange))
+                                .frame(width: 110, alignment: .leading)
+                            Text("at \(Fmt.price(d.priceThen)), now \(Fmt.price(d.priceNow))").foregroundStyle(.secondary)
+                            Spacer()
+                            Text((d.impact >= 0 ? "+" : "−") + FilingFormat.compact(abs(d.impact), unit: "USD"))
+                                .foregroundStyle(Fmt.change(d.impact)).monospacedDigit()
+                                .help(d.sharesChange > 0 ? "Gain or loss on the shares added" : "Positive: selling avoided a fall. Negative: the shares sold have risen since.")
+                        }
+                        .font(.callout)
+                    }
+                }
+                if model.portfolio.snapshots.count <= 1 {
+                    Text("History starts from when each position was added, at today's size. Changes are recorded from now on.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            } else {
+                Text("Needs price history since the first position was added.").foregroundStyle(.secondary)
+            }
+        }
     }
 
     private func statsCard(_ a: PortfolioAnalytics) -> some View {
