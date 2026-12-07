@@ -9,6 +9,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case screener = "Thesis Profiles"
     case hypothesis = "Hypothesis Creator"
     case compare = "Compare"
+    case calendar = "Calendar"
     case journal = "Thesis Journal"
     case watchlist = "Watchlist"
     case alerts = "Alerts"
@@ -23,6 +24,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .screener: return "slider.horizontal.3"
         case .hypothesis: return "wand.and.stars"
         case .compare: return "rectangle.split.3x1"
+        case .calendar: return "calendar"
         case .journal: return "book.closed"
         case .watchlist: return "star"
         case .alerts: return "bell"
@@ -46,6 +48,8 @@ final class AppState {
     private(set) var prices: any PriceHistoryProvider = DemoProvider()
     private(set) var filings: any FilingsProvider = DemoProvider()
     private(set) var macro: any MacroProvider = DemoProvider()
+    private(set) var earningsCalendar: any EarningsCalendarProvider = DemoProvider()
+    private(set) var macroCalendar: any MacroCalendarProvider = DemoProvider()
     private(set) var isDemo = true
     private(set) var macroIsDemo = true
 
@@ -115,11 +119,12 @@ final class AppState {
 
         if forceDemo || finnhubKey.isEmpty {
             let demo = DemoProvider()
-            market = demo; prices = demo; filings = demo
+            market = demo; prices = demo; filings = demo; earningsCalendar = demo
             isDemo = true
         } else {
             let finnhub = FinnhubProvider(apiKey: finnhubKey)
             market = finnhub
+            earningsCalendar = finnhub
             var sources: [any PriceHistoryProvider] = []
             if !tiingoKey.isEmpty { sources.append(TiingoProvider(apiKey: tiingoKey)) }
             sources.append(StooqProvider())
@@ -131,9 +136,12 @@ final class AppState {
         }
         if forceDemo || fredKey.isEmpty {
             macro = DemoProvider()
+            macroCalendar = DemoProvider()
             macroIsDemo = true
         } else {
-            macro = FREDProvider(apiKey: fredKey)
+            let fred = FREDProvider(apiKey: fredKey)
+            macro = fred
+            macroCalendar = fred
             macroIsDemo = false
         }
     }

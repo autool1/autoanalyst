@@ -198,3 +198,34 @@ public struct FinnhubProvider: MarketDataProvider, PriceHistoryProvider {
         }
     }
 }
+
+// MARK: - Earnings calendar (free tier)
+
+extension FinnhubProvider: EarningsCalendarProvider {
+    struct EarningsCalendarResponse: Decodable {
+        struct Item: Decodable {
+            let date: String?; let epsActual: Double?; let epsEstimate: Double?; let hour: String?
+            let quarter: Int?; let year: Int?; let symbol: String?
+        }
+        let earningsCalendar: [Item]?
+    }
+
+    public func earningsCalendar(from: Date, to: Date, ticker: String?) async throws -> [CalendarEvent] {
+        var q = ["from": DateFormats.ymd.string(from: from), "to": DateFormats.ymd.string(from: to)]
+        if let ticker { q["symbol"] = ticker }
+        let r = try await http.getJSON(try url("/calendar/earnings", q), as: EarningsCalendarResponse.self)
+        return (r.earningsCalendar ?? []).compactMap { i in
+            guard let d = i.date, let s = i.symbol else { return nil }
+            let timing: String
+            switch i.hour?.lowercased() {
+            case "bmo": timing = "Before market open"
+            case "amc": timing = "After market close"
+            case "dmh": timing = "During market hours"
+            default: timing = "Time not announced"
+            }
+            let period = [i.quarter.map { "Q\($0)" }, i.year.map(String.init)].compactMap { $0 }.joined(separator: " ")
+            return CalendarEvent(kind: .earnings, date: d, ticker: s, title: "\(s) earnings" + (period.isEmpty ? "" : " (\(period))"),
+                                 detail: timing, epsEstimate: i.epsEstimate, epsActual: i.epsActual)
+        }
+    }
+}

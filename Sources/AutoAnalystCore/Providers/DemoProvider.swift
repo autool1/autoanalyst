@@ -427,3 +427,38 @@ public struct SeededRandom: RandomNumberGenerator {
         return z ^ (z >> 31)
     }
 }
+
+// MARK: - Demo calendar
+
+extension DemoProvider: EarningsCalendarProvider, MacroCalendarProvider {
+    public func earningsCalendar(from: Date, to: Date, ticker: String?) async throws -> [CalendarEvent] {
+        let span = max(1, Int(to.timeIntervalSince(from) / 86_400))
+        let list = ticker.map { t in Self.companies.filter { $0.ticker == t } } ?? Self.companies
+        return list.compactMap { c in
+            let offset = Int(Self.seed(for: c.ticker) % UInt64(max(1, min(span, 90))))
+            guard offset <= span else { return nil }
+            let d = from.addingTimeInterval(Double(offset) * 86_400)
+            let eps = (c.raw["epsTTM"] ?? 4) / 4
+            return CalendarEvent(kind: .earnings, date: DateFormats.ymd.string(from: d), ticker: c.ticker, title: "\(c.ticker) earnings (demo)",
+                                 detail: offset % 2 == 0 ? "Before market open" : "After market close", epsEstimate: (eps * 100).rounded() / 100)
+        }
+    }
+
+    public func releaseCalendar(from: Date, to: Date) async throws -> [CalendarEvent] {
+        let releases: [(Int, String)] = [(3, "CPI inflation"), (5, "Jobs report (payrolls, unemployment)"), (12, "FOMC (Fed decision / minutes)"),
+                                         (17, "Retail sales"), (24, "GDP"), (27, "PCE inflation & spending")]
+        var out: [CalendarEvent] = []
+        var month = from
+        while month <= to {
+            for (dayOffset, label) in releases {
+                let d = month.addingTimeInterval(Double(dayOffset) * 86_400)
+                if d >= from && d <= to {
+                    out.append(CalendarEvent(kind: .macro, date: DateFormats.ymd.string(from: d), ticker: nil, title: label, detail: label + " (demo date)"))
+                }
+            }
+            month = month.addingTimeInterval(30 * 86_400)
+        }
+        return out
+    }
+}
+

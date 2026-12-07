@@ -140,3 +140,27 @@ public struct FREDProvider: MacroProvider {
         }
     }
 }
+
+// MARK: - Release calendar
+
+extension FREDProvider: MacroCalendarProvider {
+    struct ReleaseDates: Decodable {
+        struct Item: Decodable { let release_id: Int?; let release_name: String?; let date: String? }
+        let release_dates: [Item]?
+    }
+
+    public func releaseCalendar(from: Date, to: Date) async throws -> [CalendarEvent] {
+        guard !apiKey.isEmpty else { throw ProviderError.missingAPIKey("FRED") }
+        let url = URL.make("https://api.stlouisfed.org", "/fred/releases/dates",
+                           ["api_key": apiKey, "file_type": "json", "realtime_start": DateFormats.ymd.string(from: from),
+                            "realtime_end": DateFormats.ymd.string(from: to), "include_release_dates_with_no_data": "true",
+                            "sort_order": "asc", "limit": "1000"])
+        let r = try await http.getJSON(url, as: ReleaseDates.self)
+        var seen = Set<String>()
+        return (r.release_dates ?? []).compactMap { i in
+            guard let name = i.release_name, let d = i.date, let label = MacroReleases.label(for: name) else { return nil }
+            guard seen.insert("\(label)|\(d)").inserted else { return nil }
+            return CalendarEvent(kind: .macro, date: d, ticker: nil, title: label, detail: name)
+        }
+    }
+}

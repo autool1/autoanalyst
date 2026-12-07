@@ -868,3 +868,26 @@ final class AlertEngineTests: XCTestCase {
         XCTAssertTrue(p.contains("+3.00%"))
     }
 }
+
+final class CalendarTests: XCTestCase {
+    func testMacroReleaseLabels() {
+        XCTAssertEqual(MacroReleases.label(for: "Consumer Price Index"), "CPI inflation")
+        XCTAssertEqual(MacroReleases.label(for: "Employment Situation"), "Jobs report (payrolls, unemployment)")
+        XCTAssertNil(MacroReleases.label(for: "Z.1 Financial Accounts of the United States"))
+    }
+
+    func testDemoCalendarAndBriefPrompt() async throws {
+        let demo = DemoProvider()
+        let from = Date(), to = from.addingTimeInterval(30 * 86_400)
+        let earnings = try await demo.earningsCalendar(from: from, to: to, ticker: nil)
+        XCTAssertFalse(earnings.isEmpty)
+        XCTAssertTrue(earnings.allSatisfy { ($0.day ?? .distantPast) <= to.addingTimeInterval(86_400) })
+        let macro = try await demo.releaseCalendar(from: from, to: to)
+        XCTAssertTrue(macro.contains { $0.title.contains("CPI") })
+        let ticker = try XCTUnwrap(earnings.first?.ticker)
+        let ctx = try await CompanyContext.fetch(market: demo, filings: demo, ticker: ticker, includeAnalyst: false)
+        let prompt = EarningsBrief.prompt(context: ctx, event: earnings[0], surprises: [EarningsSurprise(period: "2026-09-30", actual: 1.1, estimate: 1.0, surprisePercent: 10)], hypothesis: nil)
+        XCTAssertTrue(prompt.contains("+10.0%"))
+        XCTAssertTrue(prompt.contains(ticker))
+    }
+}
