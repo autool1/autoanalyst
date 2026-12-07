@@ -40,7 +40,7 @@ curl -fsSL https://raw.githubusercontent.com/autool1/autoanalyst/main/install.sh
 
 This downloads the latest release (one build for Apple silicon and Intel Macs, macOS 14 or later), checks it against its published SHA-256, quits AutoAnalyst if it's running, puts it in `/Applications` and opens it. Run the same command again to update. Your data (`~/Library/Application Support/AutoAnalyst`) and API keys (Keychain) are kept. [`install.sh`](install.sh) is short if you want to read it first.
 
-Options: `… | bash -s -- --version v0.1.62` installs a specific release; `AUTOANALYST_DIR=~/Applications` installs elsewhere; `AUTOANALYST_NO_LAUNCH=1` skips opening it (set these before `bash`, e.g. `… | AUTOANALYST_NO_LAUNCH=1 bash`).
+Options: `… | bash -s -- --nightly` installs the rolling nightly build of `main`; `… | bash -s -- --version v0.1.62` installs a specific release; `AUTOANALYST_DIR=~/Applications` installs elsewhere; `AUTOANALYST_NO_LAUNCH=1` skips opening it (set these before `bash`, e.g. `… | AUTOANALYST_NO_LAUNCH=1 bash`).
 
 The app is signed ad hoc, not notarized by Apple. The installer clears the quarantine flag so it opens normally. If you download the zip from [Releases](../../releases/latest) in a browser instead, right-click `AutoAnalyst.app` → **Open** the first time. Because each build has a new ad-hoc signature, macOS may ask once after an update whether AutoAnalyst may use its saved keys: choose **Always Allow**.
 
@@ -64,7 +64,7 @@ This builds a release binary, assembles `build/AutoAnalyst.app` with its icon, s
 swift run AutoAnalyst
 ```
 
-To publish a release that the install command picks up: `scripts/release.sh` (universal build, zip, checksum, GitHub release tagged `v0.1.<commit count>`).
+Releases are built by GitHub Actions ([`build.yml`](.github/workflows/build.yml)): every push to `main` runs the tests, builds a universal app and updates the rolling **nightly** pre-release; `scripts/release.sh` tags the current `main` commit (`v0.1.<commit count>`) and the workflow publishes it as the latest stable release, which the install command and the in-app updater pick up.
 
 Run the tests with:
 

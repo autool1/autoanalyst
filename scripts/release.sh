@@ -1,37 +1,25 @@
 #!/usr/bin/env bash
-# Builds a universal AutoAnalyst.app and publishes it as a GitHub release that install.sh can find:
+# Publishes a stable release: tags the current (pushed) commit v0.1.<commit count> and pushes the tag.
+# GitHub Actions (.github/workflows/build.yml) then tests, builds the universal app and creates the
+# release with AutoAnalyst-macos-universal.zip and its .sha256, marked latest, so install.sh and the
+# in-app updater pick it up.
 #
-#   scripts/release.sh            # tag v0.1.<commit count> on the current commit (must be pushed)
-#   scripts/release.sh --draft    # create the release as a draft
+#   scripts/release.sh                 # tag v0.1.<commit count>
+#   scripts/release.sh v0.2.0          # or a tag of your choice
 #
-# Assets: AutoAnalyst-macos-universal.zip and AutoAnalyst-macos-universal.zip.sha256 (fixed names,
-# so https://github.com/<repo>/releases/latest/download/<asset> always points at the newest build).
-# Needs the GitHub CLI (gh), logged in.
+# Pushes to main already publish the rolling "nightly" pre-release; this is only for stable builds.
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-DRAFT=""
-for arg in "$@"; do
-  case "$arg" in
-    --draft) DRAFT="--draft" ;;
-    *) echo "Unknown option: $arg" >&2; exit 2 ;;
-  esac
-done
-
 [[ -z "$(git status --porcelain)" ]] || { echo "Commit or stash your changes first." >&2; exit 1; }
 git fetch -q origin
-[[ "$(git rev-parse HEAD)" == "$(git rev-parse '@{u}' 2>/dev/null)" ]] || { echo "Push this commit first." >&2; exit 1; }
+[[ "$(git rev-parse HEAD)" == "$(git rev-parse origin/main)" ]] || { echo "Release from main: push it and check out origin/main's commit first." >&2; exit 1; }
 
-TAG="v0.1.$(git rev-list --count HEAD)"
-ASSET="AutoAnalyst-macos-universal.zip"
-OUT="$(mktemp -d)"
-trap 'rm -rf "$OUT"' EXIT
+TAG="${1:-v0.1.$(git rev-list --count HEAD)}"
+[[ "$TAG" == v* ]] || { echo "Tags start with v, e.g. v0.2.0" >&2; exit 1; }
+git rev-parse -q --verify "refs/tags/$TAG" >/dev/null && { echo "$TAG already exists." >&2; exit 1; }
 
-scripts/build-app.sh --universal
-ditto -c -k --sequesterRsrc --keepParent build/AutoAnalyst.app "$OUT/$ASSET"
-(cd "$OUT" && shasum -a 256 "$ASSET" > "$ASSET.sha256")
-echo "▸ $(cat "$OUT/$ASSET.sha256")"
-
-gh release create "$TAG" "$OUT/$ASSET" "$OUT/$ASSET.sha256" --target "$(git rev-parse HEAD)" \
-  --title "AutoAnalyst ${TAG#v}" --generate-notes --latest $DRAFT
-echo "Released $TAG"
+git tag -a "$TAG" -m "AutoAnalyst ${TAG#v}"
+git push origin "refs/tags/$TAG"
+echo "Pushed $TAG. GitHub Actions is building the release:"
+echo "  https://github.com/$(gh repo view --json nameWithOwner -q .nameWithOwner 2>/dev/null || echo autool1/autoanalyst)/actions"

@@ -20,7 +20,11 @@ for arg in "$@"; do
   esac
 done
 
-VERSION="0.1.$(git rev-list --count HEAD 2>/dev/null || echo 0)"
+# CI passes the release version; local builds number themselves by commit count.
+VERSION="${AUTOANALYST_VERSION:-0.1.$(git rev-list --count HEAD 2>/dev/null || echo 0)}"
+# Builds published by CI say which release channel they follow (stable / nightly), which turns on
+# the in-app updater. Local builds have no channel and never update themselves.
+UPDATE_CHANNEL="${AUTOANALYST_UPDATE_CHANNEL:-}"
 APP="$ROOT/build/AutoAnalyst.app"
 
 echo "▸ Building (release)…"
@@ -37,6 +41,10 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BIN" "$APP/Contents/MacOS/AutoAnalyst"
 sed "s/__VERSION__/$VERSION/g" "$ROOT/Packaging/Info.plist" > "$APP/Contents/Info.plist"
+if [[ -n "$UPDATE_CHANNEL" ]]; then
+  /usr/libexec/PlistBuddy -c "Add :AAUpdateChannel string $UPDATE_CHANNEL" \
+    -c "Add :AAUpdateRepository string ${AUTOANALYST_REPOSITORY:-autool1/autoanalyst}" "$APP/Contents/Info.plist"
+fi
 printf 'APPL????' > "$APP/Contents/PkgInfo"
 
 # Shortcuts actions (App Intents) need a metadata bundle that Xcode normally generates. Build it here

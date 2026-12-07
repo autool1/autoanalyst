@@ -3,12 +3,18 @@
 #
 #   curl -fsSL https://raw.githubusercontent.com/autool1/autoanalyst/main/install.sh | bash
 #
+# Or the rolling nightly build of main:
+#
+#   curl -fsSL https://raw.githubusercontent.com/autool1/autoanalyst/main/install.sh | bash -s -- --nightly
+#
 # Downloads the latest release (one universal build for Apple silicon and Intel), checks it against
 # the SHA-256 published next to it, quits AutoAnalyst if it's running, replaces it in /Applications,
 # clears the quarantine flag (the build is signed ad hoc, not notarized) and opens it.
-# Your data (~/Library/Application Support/AutoAnalyst) and API keys (Keychain) are kept.
+# Your data (~/Library/Application Support/AutoAnalyst) and API keys (Keychain) are kept. After that
+# the app updates itself, following the channel it was installed from (stable or nightly).
 #
 # Options:
+#   --nightly                    install the rolling nightly build of main
 #   --version <tag>              install a specific release, e.g. v0.1.62
 #   -h, --help                   show this help
 #   AUTOANALYST_DIR=<folder>     install somewhere else (default /Applications)
@@ -31,12 +37,14 @@ main() {
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --nightly) version="nightly"; shift ;;
       --version) [ "$#" -ge 2 ] || fail "--version needs a release tag, e.g. v0.1.62"; version="$2"; shift 2 ;;
       --version=*) version="${1#--version=}"; shift ;;
       -h|--help)
         cat <<'USAGE'
-Usage: install.sh [--version <tag>]
+Usage: install.sh [--nightly | --version <tag>]
 
+  --nightly                    Install the rolling nightly build of main
   --version <tag>              Install a specific release, e.g. v0.1.62 (default: the latest)
   -h, --help                   Show this help
 
