@@ -1107,3 +1107,50 @@ final class PortfolioTests: XCTestCase {
         XCTAssertEqual(impact.covered, 200 / 3, accuracy: 1e-9)
     }
 }
+
+final class BacktestTests: XCTestCase {
+    func testPointInTimeValues() {
+        var c = AnnualFinancials(fiscalYear: 2024)
+        c.revenue = 1_000; c.netIncome = 100; c.epsDiluted = 2; c.sharesOutstanding = 50; c.equity = 500
+        c.operatingCashFlow = 150; c.capex = 50; c.grossProfit = 400
+        var p = AnnualFinancials(fiscalYear: 2023)
+        p.revenue = 800; p.epsDiluted = 1.6; p.sharesOutstanding = 52
+        let v = BacktestEngine.pointInTimeValues(current: c, prior: p, price: 40)
+        XCTAssertEqual(v["peTTM"] ?? 0, 20, accuracy: 1e-9)
+        XCTAssertEqual(v["marketCap"] ?? 0, 2_000 / 1e6, accuracy: 1e-12)
+        XCTAssertEqual(v["priceToSales"] ?? 0, 2, accuracy: 1e-9)
+        XCTAssertEqual(v["revenueGrowthYoY"] ?? 0, 25, accuracy: 1e-9)
+        XCTAssertEqual(v["epsGrowthYoY"] ?? 0, 25, accuracy: 1e-9)
+        XCTAssertEqual(v["roe"] ?? 0, 20, accuracy: 1e-9)
+        XCTAssertEqual(v["fcfYield"] ?? 0, 5, accuracy: 1e-9)
+        XCTAssertEqual(v["grossMargin"] ?? 0, 40, accuracy: 1e-9)
+    }
+
+    func testEngineUsesOnlyPublishedDataAndScoresPicks() {
+        let cal = Calendar(identifier: .gregorian)
+        func f(_ year: Int, eps: Double) -> AnnualFinancials {
+            var a = AnnualFinancials(fiscalYear: year)
+            a.epsDiluted = eps; a.sharesOutstanding = 10; a.revenue = 100
+            return a
+        }
+        // CHEAP has P/E 5 on FY2022 data, DEAR has P/E 50; CHEAP then rises 20%, DEAR falls 10%.
+        let frames: [Int: [Int: AnnualFinancials]] = [2021: [1: f(2021, eps: 1), 2: f(2021, eps: 1)],
+                                                      2022: [1: f(2022, eps: 2), 2: f(2022, eps: 0.2)]]
+        let start = cal.date(from: DateComponents(year: 2023, month: 4, day: 14))!
+        func bars(_ p0: Double, _ p1: Double) -> [PriceBar] {
+            [PriceBar(date: start, open: p0, high: p0, low: p0, close: p0, volume: 0),
+             PriceBar(date: start.addingTimeInterval(400 * 86_400), open: p1, high: p1, low: p1, close: p1, volume: 0)]
+        }
+        let realProfile = ThesisProfile(name: "Cheap", criteria: [Criterion(parameter: .peTTM, lower: 0, upper: 15, weight: 5),
+                                                                  Criterion(parameter: .return52W, lower: 0, upper: 100, weight: 1)])
+        let r = BacktestEngine.run(profile: realProfile, companies: [("CHEAP", 1, "X"), ("DEAR", 2, "X")], frames: frames,
+                                   prices: ["CHEAP": bars(10, 12), "DEAR": bars(10, 9)], fiscalYears: [2022], topN: 1,
+                                   now: start.addingTimeInterval(405 * 86_400))
+        XCTAssertEqual(r.periods.count, 1)
+        XCTAssertEqual(r.periods[0].picks, ["CHEAP"])
+        XCTAssertEqual(r.periods[0].pickReturn, 20, accuracy: 1e-9)
+        XCTAssertEqual(r.periods[0].benchmarkReturn, 5, accuracy: 1e-9)
+        XCTAssertEqual(r.droppedCriteria, [.return52W])
+        XCTAssertEqual(r.hitRate, 100)
+    }
+}

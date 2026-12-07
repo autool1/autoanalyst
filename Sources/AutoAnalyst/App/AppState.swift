@@ -56,6 +56,7 @@ final class AppState {
     private(set) var macro: any MacroProvider = DemoProvider()
     private(set) var earningsCalendar: any EarningsCalendarProvider = DemoProvider()
     private(set) var fundsProvider: any FundHoldingsProvider = DemoProvider()
+    private(set) var historicalFundamentals: any HistoricalFundamentalsProvider = DemoProvider()
     private(set) var macroCalendar: any MacroCalendarProvider = DemoProvider()
     private(set) var isDemo = true
     private(set) var macroIsDemo = true
@@ -129,7 +130,7 @@ final class AppState {
 
         if forceDemo || finnhubKey.isEmpty {
             let demo = DemoProvider()
-            market = demo; prices = demo; filings = demo; earningsCalendar = demo; fundsProvider = demo
+            market = demo; prices = demo; filings = demo; earningsCalendar = demo; fundsProvider = demo; historicalFundamentals = demo
             isDemo = true
         } else {
             let finnhub = FinnhubProvider(apiKey: finnhubKey)
@@ -144,6 +145,7 @@ final class AppState {
             let edgar = EdgarProvider(userAgent: ua)
             filings = edgar
             fundsProvider = edgar
+            historicalFundamentals = edgar
             isDemo = false
         }
         if forceDemo || fredKey.isEmpty {

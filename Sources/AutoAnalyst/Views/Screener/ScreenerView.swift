@@ -8,6 +8,7 @@ struct ScreenerView: View {
     @State private var renaming = false
     @State private var newName = ""
     @State private var showingIdea = false
+    @State private var showingBacktest = false
 
     private var index: Int? {
         guard !state.profiles.isEmpty else { return nil }
@@ -40,6 +41,9 @@ struct ScreenerView: View {
         }
         .navigationTitle("Thesis Profiles")
         .onChange(of: state.profiles) { state.saveProfiles() }
+        .sheet(isPresented: $showingBacktest) {
+            if let i = index { BacktestSheet(profile: state.profiles[i]) }
+        }
         .sheet(isPresented: $showingIdea) {
             IdeaToProfileSheet { profile in
                 state.profiles.append(profile)
@@ -65,6 +69,13 @@ struct ScreenerView: View {
                 Label("From an idea…", systemImage: "sparkles")
             }
             .help("Describe what you're looking for in plain English and Claude sets up the sliders.")
+            Button {
+                showingBacktest = true
+            } label: {
+                Label("Backtest", systemImage: "clock.arrow.circlepath")
+            }
+            .disabled(index == nil)
+            .help("How this profile's top picks would have done in past years, using point-in-time SEC data.")
             Menu {
                 Button("New empty profile") {
                     let p = ThesisProfile(name: "New profile")
