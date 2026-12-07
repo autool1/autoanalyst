@@ -125,7 +125,7 @@ extension URLError {
 public enum CachePolicy {
     static let minute: TimeInterval = 60, hour: TimeInterval = 3_600, day: TimeInterval = 86_400
 
-    public static func finnhub(_ url: URL) -> TimeInterval? {
+    @Sendable public static func finnhub(_ url: URL) -> TimeInterval? {
         switch url.path.replacingOccurrences(of: "/api/v1", with: "") {
         case "/quote": return minute
         case "/company-news": return 30 * minute
@@ -136,7 +136,7 @@ public enum CachePolicy {
         }
     }
 
-    public static func edgar(_ url: URL) -> TimeInterval? {
+    @Sendable public static func edgar(_ url: URL) -> TimeInterval? {
         let path = url.path
         // Filing documents and their indexes never change once filed.
         if path.hasPrefix("/Archives/") { return 30 * day }
@@ -148,6 +148,6 @@ public enum CachePolicy {
         return hour
     }
 
-    public static func prices(_ url: URL) -> TimeInterval? { hour }
-    public static func fred(_ url: URL) -> TimeInterval? { 6 * hour }
+    @Sendable public static func prices(_ url: URL) -> TimeInterval? { hour }
+    @Sendable public static func fred(_ url: URL) -> TimeInterval? { 6 * hour }
 }
