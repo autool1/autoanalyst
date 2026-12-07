@@ -560,3 +560,7 @@ extension DemoProvider: SegmentProvider {
     }
 }
 
+extension DemoProvider: ExchangeListingProvider {
+    public func listedSymbols(exchange: String) async throws -> [ListedCompany] { [] }
+}
+

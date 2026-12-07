@@ -134,6 +134,18 @@ struct DataSourcesSettings: View {
             }
             Section("Screening universe") {
                 Stepper("Sync the largest \(state.universeSize) companies", value: $state.universeSize, in: 100...3000, step: 100)
+                DisclosureGroup("International exchanges (\(state.globalExchanges.count) selected)") {
+                    ForEach(GlobalExchanges.all) { ex in
+                        Toggle("\(ex.name) (.\(ex.code))", isOn: Binding(
+                            get: { state.globalExchanges.contains(ex.code) },
+                            set: { on in
+                                if on { state.globalExchanges.append(ex.code) } else { state.globalExchanges.removeAll { $0 == ex.code } }
+                            }))
+                    }
+                    Stepper("Up to \(state.perExchangeLimit) companies per exchange", value: $state.perExchangeLimit, in: 25...500, step: 25)
+                    Text("Finnhub's free tier may not cover fundamentals for every international listing; those are skipped and counted as failures. Listings aren't ranked by size, so add specific companies from their page with 'Add to screening universe'.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Text(String(format: "About %.0f minutes on Finnhub's free tier for a first sync; later syncs are faster.",
                             Double(state.universeSize) / 28))
                     .font(.caption).foregroundStyle(.secondary)

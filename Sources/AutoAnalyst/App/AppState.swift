@@ -82,6 +82,14 @@ final class AppState {
         didSet { UserDefaults.standard.set(universeSize, forKey: "universeSize") }
     }
     /// "US" or "Global": whether search covers every exchange Finnhub lists.
+    /// Non-US exchanges to include in universe syncs (Finnhub codes), and how many listings from each.
+    var globalExchanges: [String] = UserDefaults.standard.stringArray(forKey: "globalExchanges") ?? [] {
+        didSet { UserDefaults.standard.set(globalExchanges, forKey: "globalExchanges") }
+    }
+    var perExchangeLimit: Int = UserDefaults.standard.object(forKey: "perExchangeLimit") as? Int ?? 100 {
+        didSet { UserDefaults.standard.set(perExchangeLimit, forKey: "perExchangeLimit") }
+    }
+
     var globalSearch: Bool = UserDefaults.standard.bool(forKey: "globalSearch") {
         didSet { UserDefaults.standard.set(globalSearch, forKey: "globalSearch"); rebuildProviders() }
     }
@@ -281,11 +289,19 @@ final class AppState {
         syncError = nil
         let market = self.market, filings = self.filings, store = self.store
         let size = universeSize, existing = universe
-        syncProgress = SyncProgress(total: size)
+        let exchanges = globalExchanges, perExchange = perExchangeLimit
+        syncProgress = SyncProgress(total: size + exchanges.count * perExchange)
         syncTask = Task { [weak self] in
             do {
+                var extra: [ListedCompany] = []
+                if let lister = market as? any ExchangeListingProvider {
+                    for code in exchanges {
+                        // Finnhub doesn't rank these by size; the first N common stocks are taken.
+                        if let list = try? await lister.listedSymbols(exchange: code) { extra += list.prefix(perExchange) }
+                    }
+                }
                 let sync = await UniverseSync(market: market, listing: filings, store: store)
-                let result = try await sync.run(size: size, existing: existing) { progress, snapshot in
+                let result = try await sync.run(size: size, existing: existing, extra: extra) { progress, snapshot in
                     Task { @MainActor [weak self] in
                         guard let self, self.isSyncing else { return } // ignore updates that arrive after the end
                         self.syncProgress = progress

@@ -35,12 +35,15 @@ public actor UniverseSync {
     /// - Parameters:
     ///   - size: how many of the largest companies to include.
     ///   - maxAge: entries refreshed more recently than this are skipped.
-    public func run(size: Int, existing: [UniverseEntry], maxAge: TimeInterval = 20 * 3600,
+    ///   - extra: additional (e.g. non-US) listings to include after the US companies.
+    public func run(size: Int, existing: [UniverseEntry], extra: [ListedCompany] = [], maxAge: TimeInterval = 20 * 3600,
                     progress: @Sendable @escaping (SyncProgress, [UniverseEntry]) -> Void) async throws -> [UniverseEntry] {
         let companies = try await listing.listedCompanies()
-        let wanted = companies
+        let us = companies
             .filter { ["NYSE", "NASDAQ"].contains(($0.exchange ?? "").uppercased()) || $0.exchange == "DEMO" }
             .prefix(size)
+        let usTickers = Set(us.map(\.ticker))
+        let wanted = Array(us) + extra.filter { !usTickers.contains($0.ticker) }
 
         var byTicker = Dictionary(existing.map { ($0.ticker, $0) }, uniquingKeysWith: { a, _ in a })
         var state = SyncProgress(total: wanted.count)
@@ -94,4 +97,26 @@ public actor UniverseSync {
                              country: profile.country, exchange: profile.exchange ?? company.exchange,
                              values: ParameterRegistry.normalize(finnhubMetrics: raw, price: price), updatedAt: Date())
     }
+}
+
+
+// MARK: - International listings
+
+public protocol ExchangeListingProvider: Sendable {
+    /// Common stocks listed on one exchange (Finnhub exchange codes, e.g. "L", "DE", "T").
+    func listedSymbols(exchange: String) async throws -> [ListedCompany]
+}
+
+public enum GlobalExchanges {
+    public struct Exchange: Hashable, Sendable, Identifiable {
+        public let code: String
+        public let name: String
+        public var id: String { code }
+    }
+
+    public static let all: [Exchange] = [
+        ("L", "London"), ("DE", "Germany (XETRA)"), ("PA", "Paris"), ("AS", "Amsterdam"), ("MI", "Milan"), ("MC", "Madrid"),
+        ("SW", "Switzerland"), ("ST", "Stockholm"), ("CO", "Copenhagen"), ("WA", "Warsaw"), ("T", "Tokyo"), ("HK", "Hong Kong"),
+        ("TO", "Toronto"), ("AX", "Australia"),
+    ].map { Exchange(code: $0.0, name: $0.1) }
 }

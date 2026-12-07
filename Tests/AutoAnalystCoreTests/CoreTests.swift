@@ -1435,3 +1435,17 @@ final class SegmentTests: XCTestCase {
         XCTAssertEqual(XBRLInstance.instanceName(fromIndex: index), "abc-20241231_htm.xml")
     }
 }
+
+final class GlobalUniverseTests: XCTestCase {
+    func testExtraListingsAreAppendedWithoutDuplicates() async throws {
+        let demo = DemoProvider()
+        let store = JSONStore(directory: FileManager.default.temporaryDirectory.appendingPathComponent("aa-test-\(UUID().uuidString)"))
+        let sync = await UniverseSync(market: demo, listing: demo, store: store)
+        let us = try await demo.listedCompanies()
+        let extra = [ListedCompany(cik: 0, name: us[0].name, ticker: us[0].ticker, exchange: "L"),   // duplicate of a US ticker
+                     ListedCompany(cik: 0, name: "Ghost", ticker: "NOPE.L", exchange: "L")]          // unknown to the demo provider
+        let result = try await sync.run(size: 3, existing: [], extra: extra) { _, _ in }
+        XCTAssertEqual(result.count, 3)                    // NOPE.L fails (counted), the duplicate is skipped
+        XCTAssertEqual(GlobalExchanges.all.first { $0.code == "WA" }?.name, "Warsaw")
+    }
+}

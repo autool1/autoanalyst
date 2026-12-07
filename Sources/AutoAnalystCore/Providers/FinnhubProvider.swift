@@ -236,3 +236,17 @@ extension FinnhubProvider: EarningsCalendarProvider {
         }
     }
 }
+
+
+// MARK: - Exchange symbol lists
+
+extension FinnhubProvider: ExchangeListingProvider {
+    struct SymbolDTO: Decodable { let symbol: String; let description: String?; let type: String?; let mic: String? }
+
+    public func listedSymbols(exchange: String) async throws -> [ListedCompany] {
+        let list = try await http.getJSON(try url("/stock/symbol", ["exchange": exchange]), as: [SymbolDTO].self)
+        return list
+            .filter { ($0.type ?? "").localizedCaseInsensitiveContains("common stock") || $0.type == "EQS" }
+            .map { ListedCompany(cik: 0, name: ($0.description ?? $0.symbol).capitalized, ticker: $0.symbol, exchange: exchange) }
+    }
+}
