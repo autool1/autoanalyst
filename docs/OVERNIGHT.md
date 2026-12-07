@@ -6,9 +6,9 @@ Good morning! Everything is built, committed and pushed to `claude/gallant-farad
 
 **None of this code has been compiled yet.** This container has no Swift toolchain, and your Mac didn't show up in Remote Control. To limit the damage I:
 
-- parsed every Swift file with a Swift grammar parser (all 79 files parse cleanly, but that checks syntax, not types),
+- parsed every Swift file with a Swift grammar parser (all 89 files parse cleanly, but that checks syntax, not types),
 - went back through every new file looking for the usual type-checker traps (optional tuple patterns, `try?` in `async let`, mixed-type ternaries, main-actor isolation, `final` as an identifier),
-- wrote 85 unit tests for the core logic, with expected values worked out by hand (e.g. Black–Scholes against Hull's textbook example), plus network tests that mock HTTP and Claude streaming (including the agent's tool loop).
+- wrote 100+ unit tests for the core logic, with expected values worked out by hand (e.g. Black–Scholes against Hull's textbook example), plus network tests that mock HTTP and Claude streaming (including the agent's tool loop).
 
 Expect a handful of compile errors anyway. To get going:
 
@@ -66,6 +66,19 @@ About Remote Control: all four of your folders (including "klaudiusz kodiusz") a
 | **Market overview**: sector × size heatmap, breadth, leaders/laggards | Sidebar → Market Overview |
 | **Import/export**: research archive, shareable profiles, CSV | File menu; profile menu; toolbars |
 | **Global coverage**: all-exchange search, international prices (Stooq), IFRS 20-F filers, add any company to the universe | Settings → Data sources; company toolbar |
+
+## Third round
+
+| Feature | Where to find it |
+|---|---|
+| **Accounting quality**: Beneish M-score (with components), accruals, cash conversion, receivables/inventory vs sales, SBC, goodwill, tax rate | Financials tab |
+| **Capital allocation**: ROIC and incremental ROIC, uses of operating cash, buyback-weighted P/E vs median, dilution and SBC offset | Financials tab |
+| **Earnings reactions**: two-day moves around each 8-K 2.02 results release, net of SPY; drift after day 2 | Filings & Releases tab |
+| **Research Hub**: watchlist sorted by what needs attention | Sidebar → Research Hub |
+| **Automatic thesis check-ins**: monthly Claude reviews, alert when a thesis turns at risk | Alerts → settings |
+| **Custom metrics**: formula language for your own screener parameters | Thesis Profiles → Custom metrics |
+| **Segment & geography revenue** from each filing's XBRL instance | Filing reader |
+| **Global universe sync**: add London, XETRA, Paris, Tokyo, Warsaw… to the screening universe | Settings → Data sources |
 
 ## Decisions I made on your behalf
 

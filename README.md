@@ -21,7 +21,10 @@ A native macOS app (SwiftUI) for researching listed companies. It brings togethe
 | **Thesis Journal** | Every projection saved with its data; scenario paths vs actual price; check-ins and Claude reviews. |
 | **Paper portfolio** | Hypothetical positions: exposures, earnings-weighted P/E, beta, volatility, drawdown, correlations, and a **macro stress test** under any preset. No trading. |
 | **Superinvestors** | Follow funds' 13F filings: holdings, weights and new/added/trimmed/exited positions each quarter. |
-| **Monitoring** | **Alerts** (price levels, big moves, new filings, insider buying, screener changes, hypothesis targets) with macOS notifications, a **menu-bar extra**, a Claude **daily brief**, and an **earnings & macro calendar** with pre-earnings briefs. |
+| **Monitoring** | **Alerts** (price levels, big moves, new filings, insider buying, screener changes, hypothesis targets) with macOS notifications, **automatic monthly thesis reviews**, a **menu-bar extra**, a Claude **daily brief**, and an **earnings & macro calendar** with pre-earnings briefs. |
+| **Research Hub** | One page for the watchlist sorted by what needs attention: thesis status, valuation vs history, accounting flags, dividend safety, next results, unread alerts, notes. |
+| **Deeper fundamentals** | **Accounting quality** (Beneish M-score, accruals, cash conversion, receivables/inventory vs sales), **capital allocation** (ROIC, uses of cash, buyback timing, dilution), **earnings reactions** (moves around results releases, net of the market), **segment & geography revenue** from XBRL detail. |
+| **Custom metrics** | Define screener parameters with formulas (e.g. `fcfYield - dividendYield`) and use them in any profile. |
 | **Notebook & palette** | Markdown notes per company (with metric snapshots), a Notebook view, and a ⌘K **command palette** for everything. |
 | **Data** | Export/import a research archive (`.autoanalyst`), CSV tables, PDF/Markdown/HTML reports; optional data folder in iCloud Drive. |
 
