@@ -15,7 +15,7 @@ struct ContentView: View {
                     }
                 }
                 Section("Library") {
-                    ForEach([SidebarItem.journal, .notebook, .watchlist, .portfolio, .funds, .calendar, .brief]) { item in
+                    ForEach([SidebarItem.hub, .journal, .notebook, .watchlist, .portfolio, .funds, .calendar, .brief]) { item in
                         Label(item.rawValue, systemImage: item.icon).tag(item)
                     }
                     Label(SidebarItem.alerts.rawValue, systemImage: SidebarItem.alerts.icon)
@@ -49,6 +49,7 @@ struct ContentView: View {
         case .macro: MacroDashboardView()
         case .market: MarketOverviewView()
         case .portfolio: PortfolioView()
+        case .hub: ResearchHubView()
         case .journal: JournalView()
         case .watchlist: WatchlistView()
         case .alerts: AlertsView()

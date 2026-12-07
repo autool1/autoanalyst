@@ -13,6 +13,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case macro = "Macro"
     case market = "Market Overview"
     case portfolio = "Paper Portfolio"
+    case hub = "Research Hub"
     case journal = "Thesis Journal"
     case watchlist = "Watchlist"
     case alerts = "Alerts"
@@ -33,6 +34,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .macro: return "globe.americas"
         case .market: return "square.grid.3x3"
         case .portfolio: return "briefcase"
+        case .hub: return "square.grid.2x2"
         case .journal: return "book.closed"
         case .watchlist: return "star"
         case .alerts: return "bell"
@@ -99,6 +101,7 @@ final class AppState {
     let macroModel = MacroDashboardModel()
     let fundsModel = FundsModel()
     let portfolioModel = PortfolioModel()
+    let hubModel = HubModel()
     /// Per-company research notes (ticker → markdown), persisted.
     var notes: [String: String] = [:]
     var noteDates: [String: Date] = [:]
