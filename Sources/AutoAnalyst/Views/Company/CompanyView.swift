@@ -61,6 +61,18 @@ struct CompanyView: View {
                     Label("Open in Hypothesis Creator", systemImage: "wand.and.stars")
                 }
                 Button {
+                    state.addToComparison(model.ticker)
+                } label: {
+                    Label("Compare", systemImage: "rectangle.split.3x1")
+                }
+                .help("Add to the Compare view")
+                Button {
+                    exportReport()
+                } label: {
+                    Label("Export report", systemImage: "square.and.arrow.up")
+                }
+                .disabled(model.profile.value == nil)
+                Button {
                     Task { await model.loadAll(state) }
                 } label: {
                     Label("Refresh", systemImage: "arrow.clockwise")
@@ -70,6 +82,17 @@ struct CompanyView: View {
         .task {
             if case .idle = model.profile { await model.loadAll(state) }
         }
+    }
+
+    private func exportReport() {
+        guard let profile = model.profile.value else { return }
+        let headlines = (model.news.value ?? []).prefix(15).map { "\(DateFormats.ymd.string(from: $0.date)): \($0.headline)" }
+        let context = CompanyContext(profile: profile, price: model.quote?.price ?? 0, metrics: model.metrics.value ?? [:],
+                                     financials: Array((model.financials.value ?? []).suffix(6)), headlines: headlines,
+                                     analyst: model.analysts.value)
+        ReportExporter.export(markdown: Report.company(context, filingSummary: model.reader.summary),
+                              title: "\(profile.name) research report",
+                              suggestedName: "\(model.ticker) report \(DateFormats.ymd.string(from: Date()))")
     }
 
     private var header: some View {

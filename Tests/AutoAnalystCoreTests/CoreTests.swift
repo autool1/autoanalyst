@@ -191,6 +191,7 @@ final class ClaudeTests: XCTestCase {
         check(FilingSummary.jsonSchema, path: "summary")
         check(ProfileBuilder.jsonSchema, path: "profile")
         check(WatchlistScenarioResult.jsonSchema, path: "watchlist")
+        check(CheckInReview.jsonSchema, path: "checkin")
         XCTAssertNoThrow(try JSONSerialization.data(withJSONObject: FilingSummary.jsonSchema))
     }
 
@@ -517,5 +518,83 @@ final class ResearchAssistantTests: XCTestCase {
         XCTAssertTrue(prompt.contains("AAA — Alpha"))
         XCTAssertTrue(prompt.contains("changed"))
         XCTAssertTrue(prompt.contains("Rates fall fast."))
+    }
+}
+
+final class JournalAndReportTests: XCTestCase {
+    func sampleHypothesis(created: Date) -> SavedHypothesis {
+        let s = { (n: String, p: Double, t: Double) in
+            Scenario(name: n, probability: p, priceTarget: t, revenueCAGR: 5, operatingMargin: 20, eps: t / 20,
+                     valuationMultiple: 20, multipleType: "P/E", narrative: "\(n) story")
+        }
+        let projection = Projection(summary: "Margins expand.", currentPrice: 100, horizonMonths: 12,
+                                    scenarios: [s("bear", 25, 81), s("base", 50, 121), s("bull", 25, 144)],
+                                    expectedPrice: 116.75, sensitivities: [], keyDrivers: ["Pricing"], risks: ["Competition"],
+                                    invalidationSignals: ["Margin falls"], signposts: ["Q2 margin"], dataGaps: [],
+                                    confidence: "medium", confidenceRationale: "Thin history")
+        let context = CompanyContext(profile: CompanyProfile(ticker: "ABC", name: "Alpha Beta"), price: 100, metrics: ["peTTM": 20],
+                                     financials: [], headlines: [], analyst: nil)
+        return SavedHypothesis(title: "ABC: margins", createdAt: created,
+                               input: HypothesisInput(ticker: "ABC", thesis: "Margins expand.", horizon: .oneYear),
+                               context: context, projection: projection, conversation: [], model: "test")
+    }
+
+    func testCheckInProgressHalfway() throws {
+        let created = Date(timeIntervalSince1970: 0)
+        let h = sampleHypothesis(created: created)
+        let halfway = created.addingTimeInterval(6 * 30.4375 * 86_400)
+        let prog = try XCTUnwrap(CheckInProgress(hypothesis: h, price: 110, now: halfway))
+        XCTAssertEqual(prog.elapsed, 0.5, accuracy: 1e-9)
+        XCTAssertEqual(prog.returnSoFar, 10, accuracy: 1e-9)
+        XCTAssertEqual(prog.pathToday["base"] ?? 0, 110, accuracy: 1e-9)    // sqrt(1.21) × 100
+        XCTAssertEqual(prog.pathToday["bear"] ?? 0, 90, accuracy: 1e-9)
+        XCTAssertEqual(prog.nearestScenario, "base")
+        XCTAssertEqual(CheckInProgress.paths(for: h, steps: 4).count, 15)
+    }
+
+    func testOldJournalsDecodeWithoutCheckIns() throws {
+        var h = sampleHypothesis(created: Date())
+        h.checkIns = [CheckIn(price: 105, note: "fine")]
+        let enc = JSONEncoder()
+        var obj = try XCTUnwrap(JSONSerialization.jsonObject(with: enc.encode(h)) as? [String: Any])
+        XCTAssertNotNil(obj["checkIns"])
+        obj.removeValue(forKey: "checkIns")
+        let old = try JSONDecoder().decode(SavedHypothesis.self, from: JSONSerialization.data(withJSONObject: obj))
+        XCTAssertEqual(old.checkIns, [])
+        let roundTrip = try JSONDecoder().decode(SavedHypothesis.self, from: enc.encode(h))
+        XCTAssertEqual(roundTrip.checkIns.first?.note, "fine")
+    }
+
+    func testCheckInPromptIncludesProgressAndSignals() {
+        let h = sampleHypothesis(created: Date().addingTimeInterval(-90 * 86_400))
+        var today = h.context
+        today.price = 112
+        today.metrics["peTTM"] = 22
+        let prompt = CheckInEngine.prompt(hypothesis: h, today: today, progress: CheckInProgress(hypothesis: h, price: 112))
+        XCTAssertTrue(prompt.contains("Margin falls"))
+        XCTAssertTrue(prompt.contains("Horizon elapsed"))
+        XCTAssertTrue(prompt.contains("20.0× → 22.0×"), prompt)
+    }
+
+    func testHypothesisReportAndHTML() {
+        var h = sampleHypothesis(created: Date().addingTimeInterval(-30 * 86_400))
+        h.checkIns = [CheckIn(price: 104, note: "Q1 fine")]
+        let md = Report.hypothesis(h, currentPrice: 105)
+        XCTAssertTrue(md.contains("| Base | 50% | 121.00 |"), md)
+        XCTAssertTrue(md.contains("Where it stands"))
+        XCTAssertTrue(md.contains("Q1 fine"))
+        let html = Report.html(fromMarkdown: md, title: "T <1>")
+        XCTAssertTrue(html.contains("<table>"))
+        XCTAssertTrue(html.contains("<th>Scenario</th>"))
+        XCTAssertFalse(html.contains("|---"))
+        XCTAssertTrue(html.contains("<title>T &lt;1&gt;</title>"))
+        XCTAssertTrue(html.contains("<strong>Base.</strong>"))
+    }
+
+    func testComparisonReportOnlyShowsRowsWithData() {
+        let md = Report.comparison([("AAA", "Alpha", ["peTTM": 10]), ("BBB", "Beta", ["peTTM": 30, "roe": 15])])
+        XCTAssertTrue(md.contains("| P/E (TTM) | 10.0× | 30.0× |") || md.contains("| 10.0× | 30.0× |"), md)
+        XCTAssertTrue(md.contains("–"))
+        XCTAssertFalse(md.contains("Altman"))
     }
 }

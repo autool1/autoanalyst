@@ -184,28 +184,8 @@ final class HypothesisViewModel {
     }
 
     private func buildContext(_ state: AppState, ticker: String) async throws -> CompanyContext {
-        let market = state.market, filings = state.filings, wantAnalyst = input.includeAnalystConsensus
-        async let profile = market.profile(ticker)
-        async let quote = market.quote(ticker)
-        async let raw = Self.attempt { try await market.rawMetrics(ticker) }
-        async let news = Self.attempt { try await market.news(ticker, days: 21) }
-        async let years = Self.attempt { try await filings.annualFinancials(ticker) }
-        async let analyst = Self.attempt { () async throws -> AnalystSummary? in
-            guard wantAnalyst else { return nil }
-            return try await market.analystSummary(ticker)
-        }
-
-        let p = try await profile
-        let q = try await quote
-        var metrics = ParameterRegistry.normalize(finnhubMetrics: await raw ?? [:], price: q.price)
-        let fin = await years ?? []
-        let marketCapUSD = p.marketCapMillions.map { $0 * 1e6 }
-        metrics.merge(FundamentalsCalculator.derivedValues(fin, marketCapUSD: marketCapUSD)) { current, _ in current }
-        let recent = await news ?? []
-        let headlines = recent.prefix(15).map { "\(DateFormats.ymd.string(from: $0.date)): \($0.headline)" }
-        let analystSummary = await analyst ?? nil
-        return CompanyContext(profile: p, price: q.price, metrics: metrics, financials: Array(fin.suffix(6)),
-                              headlines: headlines, analyst: analystSummary)
+        try await CompanyContext.fetch(market: state.market, filings: state.filings, ticker: ticker,
+                                       includeAnalyst: input.includeAnalystConsensus)
     }
 
     /// Runs `work`, turning any error into nil (optional data must never block a projection).
@@ -222,8 +202,10 @@ final class HypothesisViewModel {
         let firstLine = input.thesis.split(separator: "\n").first.map { String($0.prefix(60)) }
         let title = "\(input.ticker): " + (firstLine ?? "Hypothesis")
         let created = state.hypotheses.first { $0.id == id }?.createdAt ?? Date()
+        let existingCheckIns = state.hypotheses.first { $0.id == id }?.checkIns ?? []
         state.upsert(SavedHypothesis(id: id, title: title, createdAt: created, input: input, context: context,
-                                     projection: projection, conversation: conversation, model: model))
+                                     projection: projection, conversation: conversation, model: model,
+                                     checkIns: existingCheckIns))
     }
 
     func load(_ h: SavedHypothesis) {

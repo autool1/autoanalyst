@@ -354,9 +354,12 @@ public struct SavedHypothesis: Codable, Hashable, Sendable, Identifiable {
     public var projection: Projection?
     public var conversation: [ChatTurn]
     public var model: String
+    public var checkIns: [CheckIn]
 
     public init(id: UUID = UUID(), title: String, createdAt: Date = Date(), input: HypothesisInput,
-                context: CompanyContext, projection: Projection?, conversation: [ChatTurn], model: String) {
+                context: CompanyContext, projection: Projection?, conversation: [ChatTurn], model: String,
+                checkIns: [CheckIn] = []) {
+        self.checkIns = checkIns
         self.id = id
         self.title = title
         self.createdAt = createdAt
@@ -365,5 +368,23 @@ public struct SavedHypothesis: Codable, Hashable, Sendable, Identifiable {
         self.projection = projection
         self.conversation = conversation
         self.model = model
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case id, title, createdAt, input, context, projection, conversation, model, checkIns
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        title = try c.decode(String.self, forKey: .title)
+        createdAt = try c.decode(Date.self, forKey: .createdAt)
+        input = try c.decode(HypothesisInput.self, forKey: .input)
+        context = try c.decode(CompanyContext.self, forKey: .context)
+        projection = try c.decodeIfPresent(Projection.self, forKey: .projection)
+        conversation = try c.decodeIfPresent([ChatTurn].self, forKey: .conversation) ?? []
+        model = try c.decodeIfPresent(String.self, forKey: .model) ?? ""
+        // Added after the first release: older journals have no check-ins.
+        checkIns = try c.decodeIfPresent([CheckIn].self, forKey: .checkIns) ?? []
     }
 }

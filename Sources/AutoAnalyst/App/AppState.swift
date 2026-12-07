@@ -7,6 +7,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case search = "Search"
     case screener = "Thesis Profiles"
     case hypothesis = "Hypothesis Creator"
+    case compare = "Compare"
     case journal = "Thesis Journal"
     case watchlist = "Watchlist"
 
@@ -17,6 +18,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .search: return "magnifyingglass"
         case .screener: return "slider.horizontal.3"
         case .hypothesis: return "wand.and.stars"
+        case .compare: return "rectangle.split.3x1"
         case .journal: return "book.closed"
         case .watchlist: return "star"
         }
@@ -62,6 +64,17 @@ final class AppState {
     var profiles: [ThesisProfile] = []
     var hypotheses: [SavedHypothesis] = []
     var watchlist: [String] = []
+    /// Tickers in the Compare view (not persisted).
+    var compareTickers: [String] = []
+    let compareModel = CompareModel()
+
+    func addToComparison(_ ticker: String) {
+        let t = ticker.uppercased()
+        if !compareTickers.contains(t) { compareTickers.append(t) }
+        if compareTickers.count > CompareModel.maxCompanies { compareTickers.removeFirst() }
+        selection = .compare
+        path = NavigationPath()
+    }
     var universe: [UniverseEntry] = []
     var syncProgress: SyncProgress?
     var syncError: String?

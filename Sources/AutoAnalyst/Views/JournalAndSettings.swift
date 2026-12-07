@@ -7,6 +7,7 @@ import SwiftUI
 struct JournalView: View {
     @Environment(AppState.self) private var state
     @State private var prices: [String: Double] = [:]
+    @State private var selectedID: UUID?
 
     var body: some View {
         Group {
@@ -14,20 +15,32 @@ struct JournalView: View {
                 ContentUnavailableView("No saved hypotheses", systemImage: "book.closed",
                                        description: Text("Every projection you generate is saved here with a snapshot of the data it used, so you can check later how it played out."))
             } else {
-                List {
-                    ForEach(state.hypotheses) { h in
-                        JournalRow(hypothesis: h, currentPrice: prices[h.input.ticker])
-                            .contentShape(Rectangle())
-                            .onTapGesture(count: 2) { open(h) }
-                            .contextMenu {
-                                Button("Open in Hypothesis Creator") { open(h) }
-                                Button("Open company") { state.openCompany(h.input.ticker) }
-                                Button("Delete", role: .destructive) {
-                                    state.hypotheses.removeAll { $0.id == h.id }
-                                    state.saveHypotheses()
+                HSplitView {
+                    List(selection: $selectedID) {
+                        ForEach(state.hypotheses) { h in
+                            JournalRow(hypothesis: h, currentPrice: prices[h.input.ticker])
+                                .tag(h.id)
+                                .contextMenu {
+                                    Button("Open in Hypothesis Creator") { open(h) }
+                                    Button("Open company") { state.openCompany(h.input.ticker) }
+                                    Button("Delete", role: .destructive) {
+                                        state.hypotheses.removeAll { $0.id == h.id }
+                                        state.saveHypotheses()
+                                    }
                                 }
-                            }
+                        }
                     }
+                    .frame(minWidth: 360, idealWidth: 440)
+
+                    Group {
+                        if let id = selectedID, state.hypotheses.contains(where: { $0.id == id }) {
+                            JournalDetailView(hypothesisID: id, currentPrice: prices[state.hypotheses.first { $0.id == id }!.input.ticker])
+                        } else {
+                            ContentUnavailableView("Select a hypothesis", systemImage: "text.book.closed",
+                                                   description: Text("See how it is tracking, record check-ins and export a report."))
+                        }
+                    }
+                    .frame(minWidth: 480, maxWidth: .infinity)
                 }
             }
         }
