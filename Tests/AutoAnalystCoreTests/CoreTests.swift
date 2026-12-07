@@ -157,6 +157,16 @@ final class FundamentalsTests: XCTestCase {
         XCTAssertEqual(filings[0].category, .pressRelease)
     }
 
+    func testFrameParsingAndDeepSyncYear() throws {
+        let json = #"{"tag":"Assets","data":[{"cik":320193,"val":3.5E11,"end":"2024-09-28"},{"cik":789019,"val":5.1E11}]}"#
+        let values = EdgarDeepSync.parseFrame(try JSONSerialization.jsonObject(with: Data(json.utf8)))
+        XCTAssertEqual(values[320193], 3.5e11)
+        XCTAssertEqual(values.count, 2)
+        let cal = Calendar(identifier: .gregorian)
+        XCTAssertEqual(EdgarDeepSync.latestCompleteYear(now: cal.date(from: DateComponents(year: 2026, month: 12, day: 7))!), 2025)
+        XCTAssertEqual(EdgarDeepSync.latestCompleteYear(now: cal.date(from: DateComponents(year: 2026, month: 2, day: 1))!), 2024)
+    }
+
     func testStooqCSV() {
         let bars = StooqProvider.parseCSV("Date,Open,High,Low,Close,Volume\n2024-01-02,10,11,9,10.5,1000\n2024-01-03,10.5,12,10,11,2000\n")
         XCTAssertEqual(bars.count, 2)

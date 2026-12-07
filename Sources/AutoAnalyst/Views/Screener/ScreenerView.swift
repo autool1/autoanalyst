@@ -88,6 +88,11 @@ struct ScreenerView: View {
                             .font(.caption)
                     }
                     .frame(maxWidth: 320)
+                } else if let p = state.edgarProgress {
+                    ProgressView(value: Double(p.0), total: Double(max(p.1, 1))) {
+                        Text("EDGAR deep sync: \(p.0)/\(p.1) SEC data sets").font(.caption)
+                    }
+                    .frame(maxWidth: 320)
                 } else if let err = state.syncError {
                     Text(err).font(.caption).foregroundStyle(.red)
                 } else if state.isDemo {
@@ -95,12 +100,21 @@ struct ScreenerView: View {
                 } else if state.universe.isEmpty {
                     Text("Sync to download metrics for the largest US companies (free tier: ~30 companies/min).")
                         .font(.caption).foregroundStyle(.secondary)
+                } else if let m = state.edgarMessage {
+                    Text(m).font(.caption).foregroundStyle(.secondary)
                 }
             }
             Spacer()
-            if state.isSyncing {
+            if state.isSyncing || state.isEdgarSyncing {
                 Button("Stop") { state.stopUniverseSync() }
             } else if !state.isDemo {
+                Button {
+                    state.startEdgarDeepSync()
+                } label: {
+                    Label("EDGAR deep sync", systemImage: "building.columns")
+                }
+                .disabled(state.universe.isEmpty)
+                .help("Adds Altman Z, Piotroski F, dilution and R&D / stock-comp / capex ratios from SEC filings (about 30 requests).")
                 Button {
                     state.startUniverseSync()
                 } label: {
@@ -159,7 +173,8 @@ struct AddCriterionMenu: View {
                 Menu(group.rawValue) {
                     ForEach(ParameterRegistry.all.filter { $0.group == group }) { def in
                         if def.source.isScreenableNow {
-                            Button(def.name) { add(def.id) }.disabled(existing.contains(def.id))
+                            Button(def.source == .edgar ? "\(def.name) (SEC data)" : def.name) { add(def.id) }
+                                .disabled(existing.contains(def.id))
                         } else {
                             Button("\(def.name) (\(Self.lockReason(def.source)))") {}.disabled(true)
                         }
@@ -175,7 +190,7 @@ struct AddCriterionMenu: View {
     static func lockReason(_ s: ParameterSource) -> String {
         switch s {
         case .premium: return "premium data"
-        case .edgar: return "coming with EDGAR sync"
+        case .edgar: return "needs EDGAR deep sync"
         default: return ""
         }
     }
@@ -189,7 +204,7 @@ struct CriterionRow: View {
         let def = criterion.parameter.definition
         VStack(alignment: .leading, spacing: 6) {
             HStack {
-                Text(def.name).font(.callout.weight(.semibold)).help(def.help)
+                Text(def.name).font(.callout.weight(.semibold)).help([def.help, def.source.availabilityNote ?? ""].joined(separator: " "))
                 if let hib = def.higherIsBetter {
                     Image(systemName: hib ? "arrow.up" : "arrow.down").font(.caption2).foregroundStyle(.secondary)
                         .help(hib ? "Higher is generally better" : "Lower is generally better")

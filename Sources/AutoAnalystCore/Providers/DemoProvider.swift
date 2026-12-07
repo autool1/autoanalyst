@@ -123,9 +123,13 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
     /// A ready-made screening universe from the demo companies.
     public static func universe() -> [UniverseEntry] {
         companies.map { c in
-            UniverseEntry(ticker: c.ticker, name: c.name, sector: c.sector, country: "US",
-                          exchange: c.raw["marketCapitalization", default: 0] > 50_000 ? "NYSE" : "NASDAQ",
-                          values: ParameterRegistry.normalize(finnhubMetrics: c.raw, price: c.price))
+            var values = ParameterRegistry.normalize(finnhubMetrics: c.raw, price: c.price)
+            let years = financials(for: c)
+            let mc = c.raw["marketCapitalization"].map { $0 * 1_000_000 }
+            for (k, v) in FundamentalsCalculator.derivedValues(years, marketCapUSD: mc) { values[k] = v }
+            return UniverseEntry(ticker: c.ticker, name: c.name, sector: c.sector, country: "US",
+                                 exchange: c.raw["marketCapitalization", default: 0] > 50_000 ? "NYSE" : "NASDAQ",
+                                 values: values)
         }
     }
 
@@ -252,7 +256,11 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
     }
 
     public func annualFinancials(_ ticker: String) async throws -> [AnnualFinancials] {
-        let c = try Self.company(ticker)
+        Self.financials(for: try Self.company(ticker))
+    }
+
+    static func financials(for c: DemoCompany) -> [AnnualFinancials] {
+        var rng = SeededRandom(seed: seed(for: c.ticker) &+ 2)
         let mcap = (c.raw["marketCapitalization"] ?? 1_000) * 1_000_000
         let ps = c.raw["psTTM"] ?? 2
         let growth = (c.raw["revenueGrowth5Y"] ?? 5) / 100
@@ -261,12 +269,13 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
         return (0..<6).map { k in
             let year = thisYear - (5 - k)
             let rev = mcap / ps / pow(1 + growth, Double(5 - k))
+            let wobble = Double.random(in: 0.85...1.15, using: &rng)
             var f = AnnualFinancials(fiscalYear: year)
             f.revenue = rev
-            f.grossProfit = rev * min(0.9, margin * 2.4)
-            f.operatingIncome = rev * margin * 1.3
-            f.netIncome = rev * margin
-            f.operatingCashFlow = rev * margin * 1.25
+            f.grossProfit = rev * min(0.9, margin * 2.4) * Double.random(in: 0.95...1.05, using: &rng)
+            f.operatingIncome = rev * margin * 1.3 * wobble
+            f.netIncome = rev * margin * wobble
+            f.operatingCashFlow = rev * margin * 1.25 * Double.random(in: 0.8...1.3, using: &rng)
             f.capex = rev * 0.05
             f.totalAssets = rev * 1.4
             f.totalLiabilities = rev * 0.7

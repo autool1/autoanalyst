@@ -81,23 +81,23 @@ public enum ParameterSource: Sendable, Hashable {
     case finnhub([String])
     /// Computed locally from other values (see `ParameterRegistry.derive`).
     case derived
-    /// Computed from SEC XBRL financials. Shown on the company page; the universe-wide
-    /// EDGAR sync that makes these screenable is a later phase.
+    /// Computed from SEC XBRL financials: on the company page directly, and across the universe
+    /// after an EDGAR deep sync.
     case edgar
     /// Needs a paid data plan (e.g. consensus estimates, short interest, 13F aggregates).
     case premium
 
     public var isScreenableNow: Bool {
         switch self {
-        case .finnhub, .derived: return true
-        case .edgar, .premium: return false
+        case .finnhub, .derived, .edgar: return true
+        case .premium: return false
         }
     }
 
     public var availabilityNote: String? {
         switch self {
         case .finnhub, .derived: return nil
-        case .edgar: return "Calculated from SEC filings. Shown on the company page; screening on it arrives with the EDGAR deep sync."
+        case .edgar: return "Calculated from SEC filings. Run \"EDGAR deep sync\" in Thesis Profiles to screen on it."
         case .premium: return "Needs a paid data plan (e.g. Finnhub premium or FMP). Not available on the free tier."
         }
     }

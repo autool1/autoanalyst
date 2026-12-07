@@ -66,6 +66,10 @@ final class AppState {
     var syncProgress: SyncProgress?
     var syncError: String?
     private var syncTask: Task<Void, Never>?
+    /// (done, total) requests of the running EDGAR deep sync.
+    var edgarProgress: (Int, Int)?
+    var edgarMessage: String?
+    private var edgarTask: Task<Void, Never>?
 
     // MARK: Navigation
     var selection: SidebarItem? = .search {
@@ -182,6 +186,12 @@ final class AppState {
                     }
                 }
                 self?.universe = result
+                if let self, (self.filings as? EdgarProvider)?.isConfigured == true {
+                    self.syncTask = nil
+                    self.syncProgress = nil
+                    self.startEdgarDeepSync()
+                    return
+                }
             } catch is CancellationError {
                 // stopped by the user; partial results were saved
             } catch {
@@ -194,6 +204,41 @@ final class AppState {
 
     func stopUniverseSync() {
         syncTask?.cancel()
+        edgarTask?.cancel()
+    }
+
+    var isEdgarSyncing: Bool { edgarTask != nil }
+
+    /// Adds Altman Z, Piotroski F, dilution and R&D/SBC/capex ratios to every universe entry.
+    func startEdgarDeepSync() {
+        guard edgarTask == nil, !universe.isEmpty else { return }
+        guard let edgar = filings as? EdgarProvider else {
+            edgarMessage = "EDGAR deep sync is only needed with live data (demo data already includes these values)."
+            return
+        }
+        let snapshot = universe, store = self.store
+        edgarMessage = nil
+        edgarProgress = (0, EdgarDeepSync.requestCount)
+        edgarTask = Task { [weak self] in
+            do {
+                let listing = try await edgar.listedCompanies()
+                let updated = try await EdgarDeepSync(edgar: edgar).run(universe: snapshot, listing: listing) { done, total in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.isEdgarSyncing else { return }
+                        self.edgarProgress = (done, total)
+                    }
+                }
+                try? await store.save(updated, to: StoreFiles.universe)
+                let covered = updated.filter { $0.values[ParameterID.piotroskiF.rawValue] != nil }.count
+                self?.universe = updated
+                self?.edgarMessage = "EDGAR data added for \(covered) of \(updated.count) companies (FY\(EdgarDeepSync.latestCompleteYear()))."
+            } catch is CancellationError {
+            } catch {
+                self?.edgarMessage = error.localizedDescription
+            }
+            self?.edgarTask = nil
+            self?.edgarProgress = nil
+        }
     }
 
     // MARK: Navigation helpers

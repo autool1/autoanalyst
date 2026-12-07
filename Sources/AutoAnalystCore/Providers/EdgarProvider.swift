@@ -17,6 +17,11 @@ public struct EdgarProvider: FilingsProvider {
                                defaultHeaders: ["User-Agent": userAgent])
     }
 
+    var httpClient: HTTPClient { http }
+
+    /// The SEC requires a contact e-mail in the User-Agent.
+    public var isConfigured: Bool { userAgent.contains("@") }
+
     private func checkConfigured() throws {
         guard userAgent.contains("@") else {
             throw ProviderError.missingConfiguration("SEC contact e-mail (required by the SEC for EDGAR access)")
