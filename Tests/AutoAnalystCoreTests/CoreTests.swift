@@ -1962,3 +1962,71 @@ final class PortfolioPerformanceTests: XCTestCase {
         XCTAssertEqual(PerformanceAnalyzer.tickers(snaps), ["AAA"])
     }
 }
+
+final class AgentChartsAndSourcesTests: XCTestCase {
+    let helper = ResearchAgentTests()
+
+    func testShowChartIsValidatedAndReturnedWithoutCallingData() async {
+        let agent = helper.demoAgent()
+        let ok = await agent.executeWithSources(helper.use("show_chart", [
+            "title": "Gross margin", "kind": "line", "unit": "%",
+            "series": [["name": "X", "points": [["x": "2024-12-31", "y": 41.5], ["x": "2025-12-31", "y": 43]]]],
+        ]))
+        XCTAssertFalse(ok.isError)
+        XCTAssertEqual(ok.chart?.title, "Gross margin")
+        XCTAssertEqual(ok.chart?.usesDates, true)
+        XCTAssertEqual(ok.chart?.series.first?.points.map(\.value), [41.5, 43])
+
+        let bar = await agent.executeWithSources(helper.use("show_chart", [
+            "title": "P/E", "kind": "bar", "series": [["name": "P/E", "points": [["x": "AAA", "y": 12], ["x": "BBB", "y": 30]]]],
+        ]))
+        XCTAssertEqual(bar.chart?.kind, .bar)
+        XCTAssertEqual(bar.chart?.usesDates, false)
+
+        let noY = await agent.executeWithSources(helper.use("show_chart", ["title": "T", "series": [["name": "A", "points": [["x": "a"]]]]]))
+        XCTAssertTrue(noY.isError)
+        XCTAssertTrue(noY.output.contains("numeric 'y'"))
+        let tooMany = await agent.executeWithSources(helper.use("show_chart", [
+            "title": "T", "series": (0..<7).map { ["name": "s\($0)", "points": [["x": "a", "y": 1]]] },
+        ]))
+        XCTAssertTrue(tooMany.isError)
+        let empty = await agent.executeWithSources(helper.use("show_chart", ["title": "T", "series": []]))
+        XCTAssertTrue(empty.isError)
+    }
+
+    func testToolsReportSources() async throws {
+        let agent = helper.demoAgent()
+        let t = DemoProvider.universe()[0].ticker
+        let snap = await agent.executeWithSources(helper.use("get_company_snapshot", ["ticker": t]))
+        XCTAssertFalse(snap.isError)
+        XCTAssertEqual(snap.sources.count, 2)
+        XCTAssertTrue(snap.sources[1].url?.absoluteString.contains("sec.gov") ?? false)
+        let screen = await agent.executeWithSources(helper.use("screen_universe", ["filters": [], "limit": 3]))
+        XCTAssertTrue(screen.sources.first?.label.contains("screening universe") ?? false)
+
+        let filings = try await DemoProvider().filings(t, limit: 10)
+        let f = try XCTUnwrap(filings.first)
+        let read = await agent.executeWithSources(helper.use("read_filing", ["ticker": t, "accession": f.accessionNumber]))
+        XCTAssertFalse(read.isError)
+        XCTAssertEqual(read.sources.first?.label.hasPrefix("\(t) \(f.form) filed"), true)
+
+        // A failed tool reports no sources.
+        let bad = await agent.executeWithSources(helper.use("read_filing", ["ticker": t, "accession": "nope"]))
+        XCTAssertTrue(bad.isError)
+        XCTAssertTrue(bad.sources.isEmpty)
+    }
+
+    func testCitationsBecomeLinksOnlyWhereThereIsAURL() {
+        let sources = [AgentSource(number: 1, label: "10-K", url: URL(string: "https://www.sec.gov/x")),
+                       AgentSource(number: 2, label: "Universe", url: nil)]
+        let text = "Revenue grew 12% [S1], margins held [S2], see [S9]. Already linked [S1](https://a.b)."
+        XCTAssertEqual(ResearchAgent.linkCitations(text, sources: sources),
+                       "Revenue grew 12% [[S1]](https://www.sec.gov/x), margins held [S2], see [S9]. Already linked [S1](https://a.b).")
+        XCTAssertEqual(ResearchAgent.linkCitations("no markers", sources: sources), "no markers")
+    }
+
+    func testSystemPromptAndToolsMentionCitationsAndCharts() {
+        XCTAssertTrue(ResearchAgent.systemPrompt.contains("[S#]"))
+        XCTAssertTrue(ResearchAgent.tools.contains { $0["name"] as? String == "show_chart" })
+    }
+}

@@ -21,6 +21,13 @@ final class AgentModel {
         var answer = ""
         var error: String?
         var done = false
+        var sources: [AgentSource] = []
+        /// Charts, each placed after this many characters of the answer.
+        var charts: [(offset: Int, chart: AgentChart)] = []
+
+        static func == (a: Turn, b: Turn) -> Bool { a.id == b.id && a.answer == b.answer && a.steps == b.steps && a.done == b.done
+            && a.error == b.error && a.sources == b.sources && a.charts.map(\.chart) == b.charts.map(\.chart) }
+        func hash(into h: inout Hasher) { h.combine(id) }
     }
 
     var turns: [Turn] = []
@@ -75,6 +82,10 @@ final class AgentModel {
                         tokensIn += input
                         tokensOut += output
                         usage = "\(model) · \(tokensIn) in / \(tokensOut) out tokens this conversation"
+                    case .sources(let s):
+                        turns[idx].sources += s
+                    case .chart(let c):
+                        turns[idx].charts.append((turns[idx].answer.count, c))
                     case .finished:
                         turns[idx].done = true
                     }
@@ -111,7 +122,12 @@ final class AgentModel {
             if !t.steps.isEmpty {
                 s += "Tools used: " + t.steps.map { "`\($0.tool)`" + ($0.input.isEmpty ? "" : " (\($0.input))") }.joined(separator: ", ") + "\n\n"
             }
-            s += t.answer + "\n\n"
+            s += ResearchAgent.linkCitations(t.answer, sources: t.sources) + "\n\n"
+            if !t.charts.isEmpty { s += "_Charts: " + t.charts.map(\.chart.title).joined(separator: "; ") + "._\n\n" }
+            if !t.sources.isEmpty {
+                s += "Sources:\n" + t.sources.map { src in "- [S\(src.number)] " + (src.url.map { "[\(src.label)](\($0.absoluteString))" } ?? src.label) }
+                    .joined(separator: "\n") + "\n\n"
+            }
         }
         return s
     }

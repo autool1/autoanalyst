@@ -1,4 +1,5 @@
 import AutoAnalystCore
+import Charts
 import SwiftUI
 
 @MainActor
@@ -109,6 +110,20 @@ private struct TurnView: View {
     let thinking: String
     @State private var showSteps = false
 
+    /// The answer split at the points where charts were shown.
+    private var segments: [(text: String, chart: AgentChart?)] {
+        var out: [(String, AgentChart?)] = []
+        var start = turn.answer.startIndex
+        for (offset, chart) in turn.charts {
+            let end = turn.answer.index(turn.answer.startIndex, offsetBy: min(offset, turn.answer.count), limitedBy: turn.answer.endIndex) ?? turn.answer.endIndex
+            let cut = max(start, end)
+            out.append((String(turn.answer[start..<cut]), chart))
+            start = cut
+        }
+        out.append((String(turn.answer[start...]), nil))
+        return out
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(turn.question)
@@ -134,7 +149,13 @@ private struct TurnView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
-            if !turn.answer.isEmpty { MarkdownText(turn.answer).textSelection(.enabled) }
+            ForEach(Array(segments.enumerated()), id: \.offset) { _, segment in
+                if !segment.text.isEmpty {
+                    MarkdownText(ResearchAgent.linkCitations(segment.text, sources: turn.sources)).textSelection(.enabled)
+                }
+                if let chart = segment.chart { AgentChartView(chart: chart) }
+            }
+            if !turn.sources.isEmpty, turn.done { SourcesList(sources: turn.sources) }
             if isLast, !turn.done {
                 HStack(spacing: 6) {
                     ProgressView().controlSize(.small)
@@ -143,6 +164,66 @@ private struct TurnView: View {
                 }
             }
             if let e = turn.error { Label(e, systemImage: "exclamationmark.triangle").font(.callout).foregroundStyle(.orange) }
+        }
+    }
+}
+
+@MainActor
+private struct AgentChartView: View {
+    let chart: AgentChart
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(chart.title).font(.callout.weight(.semibold))
+            Chart {
+                ForEach(chart.series) { s in
+                    ForEach(Array(s.points.enumerated()), id: \.offset) { _, p in
+                        if chart.kind == .bar {
+                            BarMark(x: .value("x", p.label), y: .value(chart.unit.isEmpty ? "Value" : chart.unit, p.value))
+                                .foregroundStyle(by: .value("Series", s.name))
+                                .position(by: .value("Series", s.name))
+                        } else if chart.usesDates, let d = p.date {
+                            LineMark(x: .value("Date", d), y: .value(chart.unit.isEmpty ? "Value" : chart.unit, p.value), series: .value("Series", s.name))
+                                .foregroundStyle(by: .value("Series", s.name))
+                        } else {
+                            LineMark(x: .value("x", p.label), y: .value(chart.unit.isEmpty ? "Value" : chart.unit, p.value), series: .value("Series", s.name))
+                                .foregroundStyle(by: .value("Series", s.name))
+                                .symbol(by: .value("Series", s.name))
+                        }
+                    }
+                }
+            }
+            .chartYScale(domain: .automatic(includesZero: chart.kind == .bar))
+            .chartLegend(chart.series.count > 1 ? .visible : .hidden)
+            .chartYAxisLabel(chart.unit)
+            .frame(height: 220)
+        }
+        .padding(10)
+        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 10))
+    }
+}
+
+@MainActor
+private struct SourcesList: View {
+    let sources: [AgentSource]
+    @State private var expanded = false
+
+    var body: some View {
+        DisclosureGroup(isExpanded: $expanded) {
+            VStack(alignment: .leading, spacing: 3) {
+                ForEach(sources) { s in
+                    HStack(alignment: .firstTextBaseline, spacing: 6) {
+                        Text("[S\(s.number)]").font(.caption.monospaced()).foregroundStyle(.secondary)
+                        if let url = s.url {
+                            Link(s.label, destination: url).font(.caption)
+                        } else {
+                            Text(s.label).font(.caption)
+                        }
+                    }
+                }
+            }
+        } label: {
+            Text("\(sources.count) source\(sources.count == 1 ? "" : "s")").font(.caption).foregroundStyle(.secondary)
         }
     }
 }

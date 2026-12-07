@@ -33,6 +33,10 @@ public enum AgentEvent: Sendable {
     case text(String)
     case toolCall(id: String, name: String, summary: String)
     case toolResult(id: String, name: String, summary: String, isError: Bool)
+    /// Sources a tool result added, numbered for citation as [S1], [S2]…
+    case sources([AgentSource])
+    /// A chart Claude asked to show at this point in the answer.
+    case chart(AgentChart)
     /// A full assistant turn finished (the loop may continue with tool results).
     case usage(model: String, inputTokens: Int, outputTokens: Int)
     case finished(answer: String)
@@ -81,8 +85,11 @@ public struct ResearchAgent: Sendable {
     instant and don't use rate-limited APIs. Fetch per-company data only for the handful of companies that matter.
     - Analyst ratings and price targets are deliberately not available to you; form views from fundamentals.
     - Be explicit about data gaps (free data has no forward estimates or ownership percentages).
-    - Answer in concise markdown: lead with the answer, then the evidence (small tables are good), then caveats. \
-    Cite which tool output a number came from when it matters.
+    - Answer in concise markdown: lead with the answer, then the evidence (small tables are good), then caveats.
+    - Cite facts with the [S#] markers listed at the end of each tool result, right after the number they \
+    support, e.g. "revenue grew 12% [S2]". Use only markers you were given in this answer's tool results.
+    - When a trend or comparison is clearer as a picture, call show_chart with numbers from your tool results \
+    (at most one or two charts per answer).
     """
 
     // MARK: Tool definitions
@@ -95,6 +102,7 @@ public struct ResearchAgent: Sendable {
         }
         let ticker: [String: Any] = ["type": "string", "description": "Ticker symbol, e.g. AAPL"]
         return [
+            chartTool,
             [
                 "name": "search_companies",
                 "description": "Find tickers by company name or partial ticker. Call this when the user names a company and you don't know its exact ticker.",
@@ -204,6 +212,7 @@ public struct ResearchAgent: Sendable {
                 do {
                     var messages = history + [.init(role: "user", content: question)]
                     var answer = ""
+                    var sourceCount = 0
                     for iteration in 0..<Self.maxIterations {
                         try Task.checkCancellation()
                         var response: AnthropicClient.ClaudeResponse?
@@ -233,17 +242,29 @@ public struct ResearchAgent: Sendable {
                             continuation.yield(.toolCall(id: use.id, name: use.name, summary: Self.summarize(use)))
                         }
                         // Run this round's tools concurrently.
-                        let results = await withTaskGroup(of: (Int, String, Bool).self) { group -> [(Int, String, Bool)] in
+                        typealias Result = (Int, String, Bool, [AgentSource], AgentChart?)
+                        let results = await withTaskGroup(of: Result.self) { group -> [Result] in
                             for (i, use) in r.toolUses.enumerated() {
-                                group.addTask { let (out, err) = await execute(use); return (i, out, err) }
+                                group.addTask { let x = await executeWithSources(use); return (i, x.output, x.isError, x.sources, x.chart) }
                             }
-                            var out: [(Int, String, Bool)] = []
+                            var out: [Result] = []
                             for await item in group { out.append(item) }
                             return out.sorted { $0.0 < $1.0 }
                         }
                         var blocks: [[String: Any]] = []
-                        for (i, output, isError) in results {
+                        for (i, result, isError, found, chart) in results {
                             let use = r.toolUses[i]
+                            var output = result
+                            if !found.isEmpty {
+                                // Number the sources for this answer and tell Claude which markers to cite.
+                                let numbered = found.map { s -> AgentSource in
+                                    sourceCount += 1
+                                    return AgentSource(number: sourceCount, label: s.label, url: s.url)
+                                }
+                                output += "\n\nSources to cite: " + numbered.map { "[S\($0.number)] \($0.label)" }.joined(separator: "; ")
+                                continuation.yield(.sources(numbered))
+                            }
+                            if let chart { continuation.yield(.chart(chart)) }
                             continuation.yield(.toolResult(id: use.id, name: use.name,
                                                            summary: String(output.prefix(160)), isError: isError))
                             var block: [String: Any] = ["type": "tool_result", "tool_use_id": use.id, "content": output]

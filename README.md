@@ -8,7 +8,7 @@ A native macOS app (SwiftUI) for researching listed companies. It brings togethe
 
 | Area | Highlights |
 |---|---|
-| **Ask AutoAnalyst** | A research agent: Claude answers open questions by calling the app's own tools: screen the universe, sector statistics, company snapshots, comparisons, prices, news, insiders, filings, DCF, macro, and your watchlist, journal and notes. ⌘J. |
+| **Ask AutoAnalyst** | A research agent: Claude answers open questions by calling the app's own tools: screen the universe, sector statistics, company snapshots, comparisons, prices, news, insiders, filings, DCF, macro, and your watchlist, journal and notes. Answers cite numbered **sources** (linked to the SEC filing, news story or data source) and can include **charts**. ⌘J. |
 | **Search & company pages** | Profile, quote, chart, ~68 key stats, SEC financials (incl. IFRS filers), quarterly results with derived Q4s, dividends (safety checklist, yield vs history), news, peers + **similar companies**, insiders, major holders, **funds you follow that own it**, press releases (8-K). **Bull vs bear** debate, research **notes** inspector, export report. |
 | **Analyst views** | Shown *only* as a separate section on the company page. Deliberately **never** a screener criterion, and not available to the agent. |
 | **Thesis Profiles (screener)** | Range sliders with weights and must-haves, absolute or sector-percentile, filters, starter profiles, **From an idea…** (Claude sets the sliders), **Backtest** on point-in-time SEC data, CSV export, shareable profiles. |
