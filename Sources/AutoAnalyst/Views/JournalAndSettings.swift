@@ -158,6 +158,7 @@ struct DataSourcesSettings: View {
                 Button("Run setup assistant again…") { state.showOnboarding = true }
             }
             DataFolderSection()
+            ResponseCacheSection()
         }
         .formStyle(.grouped)
     }
@@ -305,5 +306,38 @@ struct DataFolderSection: View {
         } catch {
             message = "Couldn't copy your data: \(error.localizedDescription)"
         }
+    }
+}
+
+/// Size of the provider-response cache, with an on/off switch and a button to clear it.
+@MainActor
+struct ResponseCacheSection: View {
+    @Environment(AppState.self) private var state
+    @State private var bytes: Int?
+
+    var body: some View {
+        @Bindable var state = state
+        Section {
+            Toggle("Keep downloaded data on this Mac", isOn: $state.useResponseCache)
+            LabeledContent("Size") {
+                Text(bytes.map { ByteCountFormatter.string(fromByteCount: Int64($0), countStyle: .file) } ?? "…")
+            }
+            Button("Clear cache") {
+                Task {
+                    await state.responseCache.clear()
+                    await refresh()
+                }
+            }
+        } header: {
+            Text("Offline cache")
+        } footer: {
+            Text("Quotes are kept for a minute, news for 30 minutes, fundamentals for hours and SEC filings for weeks. Cached pages open faster, use fewer of Finnhub's free calls, and still work without a connection (with the last saved data). Stored in ~/Library/Caches/AutoAnalyst, up to 300 MB.")
+                .font(.caption).foregroundStyle(.secondary)
+        }
+        .task { await refresh() }
+    }
+
+    private func refresh() async {
+        bytes = await state.responseCache.totalBytes()
     }
 }

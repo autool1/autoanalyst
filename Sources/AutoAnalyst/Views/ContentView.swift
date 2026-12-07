@@ -75,11 +75,23 @@ struct DataSourceBadge: View {
                 Text("Fictional companies. Add a Finnhub key in Settings for real data.")
                     .font(.caption2).foregroundStyle(.secondary)
             }
+            if let since = state.offlineSince {
+                Label("Offline since \(since.formatted(date: .omitted, time: .shortened)): showing saved data", systemImage: "wifi.slash")
+                    .font(.caption2).foregroundStyle(.orange)
+            }
             SettingsLink { Text("Settings…").font(.caption) }
                 .buttonStyle(.link)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(8)
         .background(.quaternary.opacity(0.5), in: RoundedRectangle(cornerRadius: 8))
+        .task {
+            // The cache notices when it serves saved data because the network is down.
+            while !Task.isCancelled {
+                let since = await state.responseCache.offlineSince
+                if since != state.offlineSince { state.offlineSince = since }
+                try? await Task.sleep(nanoseconds: 15_000_000_000)
+            }
+        }
     }
 }

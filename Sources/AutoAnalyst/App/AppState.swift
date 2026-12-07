@@ -94,6 +94,14 @@ final class AppState {
         didSet { UserDefaults.standard.set(globalSearch, forKey: "globalSearch"); rebuildProviders() }
     }
 
+    /// On-disk cache of data-provider responses (faster pages, fewer rate-limited calls, works offline).
+    let responseCache = ResponseCache(directory: ResponseCache.defaultDirectory)
+    /// Set while pages are being served from the cache because the network is unreachable.
+    var offlineSince: Date?
+    var useResponseCache: Bool = UserDefaults.standard.object(forKey: "useResponseCache") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(useResponseCache, forKey: "useResponseCache"); rebuildProviders() }
+    }
+
     var forceDemo: Bool = UserDefaults.standard.bool(forKey: "forceDemo") {
         didSet { UserDefaults.standard.set(forceDemo, forKey: "forceDemo"); rebuildProviders(); reloadUniverse() }
     }
@@ -153,22 +161,23 @@ final class AppState {
         let finnhubKey = secrets.get(.finnhub) ?? ""
         let fredKey = secrets.get(.fred) ?? ""
         let tiingoKey = secrets.get(.tiingo) ?? ""
+        let cache = useResponseCache ? responseCache : nil
 
         if forceDemo || finnhubKey.isEmpty {
             let demo = DemoProvider()
             market = demo; prices = demo; filings = demo; earningsCalendar = demo; fundsProvider = demo; historicalFundamentals = demo; segmentProvider = demo
             isDemo = true
         } else {
-            let finnhub = FinnhubProvider(apiKey: finnhubKey, searchExchange: globalSearch ? nil : "US")
+            let finnhub = FinnhubProvider(apiKey: finnhubKey, searchExchange: globalSearch ? nil : "US", cache: cache)
             market = finnhub
             earningsCalendar = finnhub
             var sources: [any PriceHistoryProvider] = []
-            if !tiingoKey.isEmpty { sources.append(TiingoProvider(apiKey: tiingoKey)) }
-            sources.append(StooqProvider())
+            if !tiingoKey.isEmpty { sources.append(TiingoProvider(apiKey: tiingoKey, cache: cache)) }
+            sources.append(StooqProvider(cache: cache))
             sources.append(finnhub)
             prices = FallbackPriceHistory(sources)
             let ua = "AutoAnalyst/0.1 (personal research) \(secContact)"
-            let edgar = EdgarProvider(userAgent: ua)
+            let edgar = EdgarProvider(userAgent: ua, responseCache: cache)
             filings = edgar
             fundsProvider = edgar
             historicalFundamentals = edgar
@@ -180,7 +189,7 @@ final class AppState {
             macroCalendar = DemoProvider()
             macroIsDemo = true
         } else {
-            let fred = FREDProvider(apiKey: fredKey)
+            let fred = FREDProvider(apiKey: fredKey, cache: cache)
             macro = fred
             macroCalendar = fred
             macroIsDemo = false
@@ -210,6 +219,8 @@ final class AppState {
         notes = await store.load([String: String].self, from: StoreFiles.notes) ?? [:]
         noteDates = await store.load([String: Date].self, from: "note-dates.json") ?? [:]
         customMetrics = await store.load([CustomMetric].self, from: "custom-metrics.json") ?? []
+        let cache = responseCache
+        Task.detached(priority: .background) { await cache.prune() }
         reloadUniverse()
         await fundsModel.load()
         await portfolioModel.load()

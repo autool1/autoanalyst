@@ -5,9 +5,12 @@ import Foundation
 public struct TiingoProvider: PriceHistoryProvider {
     public let name = "Tiingo"
     private let apiKey: String
-    private let http = HTTPClient(limiter: RateLimiter(maxRequests: 40, per: 60))
+    private let http: HTTPClient
 
-    public init(apiKey: String) { self.apiKey = apiKey }
+    public init(apiKey: String, cache: ResponseCache? = nil) {
+        self.apiKey = apiKey
+        self.http = HTTPClient(limiter: RateLimiter(maxRequests: 40, per: 60), cache: cache, cacheTTL: CachePolicy.prices)
+    }
 
     struct Bar: Decodable {
         let date: String
@@ -33,9 +36,11 @@ public struct TiingoProvider: PriceHistoryProvider {
 
 public struct StooqProvider: PriceHistoryProvider {
     public let name = "Stooq"
-    private let http = HTTPClient(limiter: RateLimiter(maxRequests: 20, per: 60))
+    private let http: HTTPClient
 
-    public init() {}
+    public init(cache: ResponseCache? = nil) {
+        self.http = HTTPClient(limiter: RateLimiter(maxRequests: 20, per: 60), cache: cache, cacheTTL: CachePolicy.prices)
+    }
 
     /// Finnhub-style exchange suffixes → Stooq market codes. Unknown or no suffix = US (where "." marks a share class).
     static let suffixMap: [String: String] = ["L": "uk", "DE": "de", "F": "de", "T": "jp", "HK": "hk", "WA": "pl", "PA": "fr",
@@ -123,9 +128,12 @@ public enum MacroSeries: String, CaseIterable, Codable, Sendable, Identifiable {
 
 public struct FREDProvider: MacroProvider {
     private let apiKey: String
-    private let http = HTTPClient(limiter: RateLimiter(maxRequests: 100, per: 60))
+    private let http: HTTPClient
 
-    public init(apiKey: String) { self.apiKey = apiKey }
+    public init(apiKey: String, cache: ResponseCache? = nil) {
+        self.apiKey = apiKey
+        self.http = HTTPClient(limiter: RateLimiter(maxRequests: 100, per: 60), cache: cache, cacheTTL: CachePolicy.fred)
+    }
 
     struct Response: Decodable {
         struct Obs: Decodable { let date: String; let value: String }

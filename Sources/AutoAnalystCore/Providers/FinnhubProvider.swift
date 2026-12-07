@@ -16,10 +16,12 @@ public struct FinnhubProvider: MarketDataProvider, PriceHistoryProvider {
     /// "US" limits search to US listings; nil searches every exchange.
     public var searchExchange: String?
 
-    public init(apiKey: String, limiter: RateLimiter = FinnhubProvider.sharedLimiter, searchExchange: String? = "US") {
+    public init(apiKey: String, limiter: RateLimiter = FinnhubProvider.sharedLimiter, searchExchange: String? = "US",
+                cache: ResponseCache? = nil) {
         self.apiKey = apiKey
         self.searchExchange = searchExchange
-        self.http = HTTPClient(limiter: limiter, defaultHeaders: ["X-Finnhub-Token": apiKey])
+        self.http = HTTPClient(limiter: limiter, defaultHeaders: ["X-Finnhub-Token": apiKey],
+                               cache: cache, cacheTTL: CachePolicy.finnhub)
     }
 
     private func url(_ path: String, _ q: [String: String] = [:]) throws -> URL {

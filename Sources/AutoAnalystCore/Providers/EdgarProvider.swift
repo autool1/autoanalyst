@@ -10,11 +10,12 @@ public struct EdgarProvider: FilingsProvider {
 
     public static let sharedLimiter = RateLimiter(maxRequests: 8, per: 1)
 
-    public init(userAgent: String, cache: CIKCache = .shared) {
+    public init(userAgent: String, cache: CIKCache = .shared, responseCache: ResponseCache? = nil) {
         self.userAgent = userAgent
         self.cache = cache
         self.http = HTTPClient(limiter: Self.sharedLimiter,
-                               defaultHeaders: ["User-Agent": userAgent])
+                               defaultHeaders: ["User-Agent": userAgent],
+                               cache: responseCache, cacheTTL: CachePolicy.edgar)
     }
 
     var httpClient: HTTPClient { http }

@@ -55,15 +55,45 @@ public struct HTTPClient: Sendable {
     public let session: URLSession
     public let limiter: RateLimiter?
     public let defaultHeaders: [String: String]
+    /// Optional on-disk cache; responses are cached only when `cacheTTL` returns a lifetime for the URL.
+    public let cache: ResponseCache?
+    public let cacheTTL: (@Sendable (URL) -> TimeInterval?)?
 
-    public init(session: URLSession = .shared, limiter: RateLimiter? = nil, defaultHeaders: [String: String] = [:]) {
+    public init(session: URLSession = .shared, limiter: RateLimiter? = nil, defaultHeaders: [String: String] = [:],
+                cache: ResponseCache? = nil, cacheTTL: (@Sendable (URL) -> TimeInterval?)? = nil) {
         self.session = session
         self.limiter = limiter
         self.defaultHeaders = defaultHeaders
+        self.cache = cache
+        self.cacheTTL = cacheTTL
+    }
+
+    /// GET through the cache (when configured): a fresh copy skips the network; when the network is
+    /// unreachable, any cached copy is served.
+    public func get(_ url: URL, headers: [String: String] = [:], retries: Int = 2) async throws -> Data {
+        guard let cache, let maxAge = cacheTTL?(url) else { return try await fetch(url, headers: headers, retries: retries) }
+        let key = ResponseCache.key(for: url)
+        if let fresh = await cache.data(for: key, maxAge: maxAge) { return fresh }
+        do {
+            let data = try await fetch(url, headers: headers, retries: retries)
+            await cache.store(data, for: key)
+            await cache.noteOnline()
+            return data
+        } catch let e as URLError where e.meansOffline {
+            guard let stale = await cache.data(for: key, maxAge: nil) else { throw e }
+            await cache.noteServedStale()
+            return stale
+        }
+    }
+
+    /// Drops a cached response that turned out to be unreadable, so the next call fetches it again.
+    private func discardCached(_ url: URL) async {
+        guard let cache, cacheTTL?(url) != nil else { return }
+        await cache.remove(ResponseCache.key(for: url))
     }
 
     /// GET with rate limiting and a couple of retries on 429 / transient 5xx.
-    public func get(_ url: URL, headers: [String: String] = [:], retries: Int = 2) async throws -> Data {
+    private func fetch(_ url: URL, headers: [String: String], retries: Int) async throws -> Data {
         var attempt = 0
         while true {
             if let limiter { await limiter.acquire() }
@@ -103,6 +133,7 @@ public struct HTTPClient: Sendable {
         do {
             return try decoder.decode(T.self, from: data)
         } catch {
+            await discardCached(url)
             throw ProviderError.decoding("\(T.self): \(error)")
         }
     }
@@ -112,6 +143,7 @@ public struct HTTPClient: Sendable {
         do {
             return try JSONSerialization.jsonObject(with: data)
         } catch {
+            await discardCached(url)
             throw ProviderError.decoding("\(url.path): \(error)")
         }
     }

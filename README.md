@@ -26,7 +26,7 @@ A native macOS app (SwiftUI) for researching listed companies. It brings togethe
 | **Deeper fundamentals** | **Accounting quality** (Beneish M-score, accruals, cash conversion, receivables/inventory vs sales), **capital allocation** (ROIC, uses of cash, buyback timing, dilution), **earnings reactions** (moves around results releases, net of the market), **segment & geography revenue** from XBRL detail. |
 | **Custom metrics** | Define screener parameters with formulas (e.g. `fcfYield - dividendYield`) and use them in any profile. |
 | **Notebook & palette** | Markdown notes per company (with metric snapshots), a Notebook view, and a ⌘K **command palette** for everything. |
-| **Data** | Export/import a research archive (`.autoanalyst`), CSV tables, PDF/Markdown/HTML reports; optional data folder in iCloud Drive. |
+| **Data** | Export/import a research archive (`.autoanalyst`), CSV tables, PDF/Markdown/HTML reports; optional data folder in iCloud Drive; an **offline cache** of provider responses (faster pages, fewer rate-limited calls, last saved data when there's no connection). |
 
 Without a Finnhub key the app runs in **demo mode** with a fictional universe (tickers contain a digit), so you can try everything offline.
 
@@ -87,6 +87,7 @@ Choose the model and effort in **Settings → Claude**. Opus 5.5 at *high* effor
 ## Where things are stored
 
 - `~/Library/Application Support/AutoAnalyst/` (or a folder you choose, e.g. in iCloud Drive): thesis profiles, journal, notes, watchlist, alerts, paper portfolio, followed funds, synced universe (JSON).
+- `~/Library/Caches/AutoAnalyst/http/`: cached provider responses (up to 300 MB; clear or turn off in Settings).
 - macOS Keychain: API keys.
 - No analytics and no other servers. The app talks only to the data providers above.
 
