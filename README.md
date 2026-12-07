@@ -32,6 +32,18 @@ A native macOS app (SwiftUI) for researching listed companies. It brings togethe
 
 Without a Finnhub key the app runs in **demo mode** with a fictional universe (tickers contain a digit), so you can try everything offline.
 
+## Install
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/autool1/autoanalyst/main/install.sh | bash
+```
+
+This downloads the latest release (one build for Apple silicon and Intel Macs, macOS 14 or later), checks it against its published SHA-256, quits AutoAnalyst if it's running, puts it in `/Applications` and opens it. Run the same command again to update. Your data (`~/Library/Application Support/AutoAnalyst`) and API keys (Keychain) are kept. [`install.sh`](install.sh) is short if you want to read it first.
+
+Options: `… | bash -s -- --version v0.1.62` installs a specific release; `AUTOANALYST_DIR=~/Applications` installs elsewhere; `AUTOANALYST_NO_LAUNCH=1` skips opening it (set these before `bash`, e.g. `… | AUTOANALYST_NO_LAUNCH=1 bash`).
+
+The app is signed ad hoc, not notarized by Apple. The installer clears the quarantine flag so it opens normally. If you download the zip from [Releases](../../releases/latest) in a browser instead, right-click `AutoAnalyst.app` → **Open** the first time. Because each build has a new ad-hoc signature, macOS may ask once after an update whether AutoAnalyst may use its saved keys: choose **Always Allow**.
+
 ## Build and run
 
 Requirements: macOS 14 (Sonoma) or later, Xcode 15+ (Swift 5.9+).
@@ -51,6 +63,8 @@ This builds a release binary, assembles `build/AutoAnalyst.app` with its icon, s
 ```bash
 swift run AutoAnalyst
 ```
+
+To publish a release that the install command picks up: `scripts/release.sh` (universal build, zip, checksum, GitHub release tagged `v0.1.<commit count>`).
 
 Run the tests with:
 
