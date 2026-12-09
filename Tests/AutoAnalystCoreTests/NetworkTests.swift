@@ -545,3 +545,25 @@ extension NetworkTests {
         XCTAssertFalse(sent.contains("Cover page."))            // only the press release when there is one
     }
 }
+
+extension NetworkTests {
+    func testProxyExtractionSendsTheExcerptAndDecodes() async throws {
+        let json = #"{"fiscalYear":"FY2025","summary":"s","ceo":{"name":"Dana","totalPay":18.4,"priorTotalPay":12.9,"salary":1.2,"bonus":0,"stockAwards":13.1,"optionAwards":1.8,"nonEquityIncentive":2.1,"other":0.2},"payRatio":212,"payVersusPerformance":[{"year":2025,"ceoCompensationActuallyPaid":21.5,"tsrValueOf100":144,"netIncome":790}],"board":{"directors":11,"independent":9,"ceoIsChair":true,"leadIndependentDirector":false},"ownership":{"directorsAndOfficersPercent":6.4,"asOf":"March 2, 2026","majorHolders":[{"name":"Vanguard","percent":8.9}]},"relatedParties":[],"sayOnPaySupport":68,"shareholderProposals":[]}"#
+        MockURLProtocol.route("api.anthropic.com/v1/messages", [Self.sse([
+            ["type": "message_start", "message": ["model": "claude-opus-5-5", "usage": ["input_tokens": 10]]],
+            ["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]],
+            ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": json]],
+            ["type": "content_block_stop", "index": 0],
+            ["type": "message_delta", "delta": ["stop_reason": "end_turn"], "usage": ["output_tokens": 40]],
+            ["type": "message_stop"],
+        ])])
+        let doc = FilingDocument(sections: [FilingSection(key: "DEF 14A", title: "Proxy", text: "Lunch menu.\nSummary Compensation Table\nDana 18,400,000")], sourceURLs: [])
+        let filing = Filing(accessionNumber: "p", form: "DEF 14A", filedAt: Date(), reportDate: nil, description: nil, items: nil, documentURL: nil, indexURL: nil)
+        let r = try await FilingAnalyst(client: AnthropicClient(apiKey: "test", session: session)).proxy(company: "X", filing: filing, document: doc)
+        XCTAssertEqual(r.ownership.directorsAndOfficersPercent, 6.4)
+        XCTAssertEqual(r.board.ceoIsChair, true)
+        let sent = String(decoding: try XCTUnwrap(MockURLProtocol.recordedBodies("api.anthropic.com/v1/messages").first), as: UTF8.self)
+        XCTAssertTrue(sent.contains("Dana 18,400,000"))
+        XCTAssertFalse(sent.contains("Lunch menu."))
+    }
+}

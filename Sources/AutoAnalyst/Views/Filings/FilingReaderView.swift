@@ -12,7 +12,7 @@ struct FilingReaderView: View {
     @State private var mode: Mode = .read
 
     enum Mode: String, CaseIterable, Identifiable {
-        case read = "Read a filing", risks = "Risk-factor changes", dependencies = "Dependencies & obligations", guidance = "Guidance"
+        case read = "Read a filing", risks = "Risk-factor changes", dependencies = "Dependencies & obligations", guidance = "Guidance", proxy = "Proxy"
         var id: String { rawValue }
     }
 
@@ -26,13 +26,15 @@ struct FilingReaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Picker("Mode", selection: $mode) { ForEach(Mode.allCases) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 720)
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 820)
             if mode == .risks {
                 RiskDiffSection(reader: reader, company: companyName)
             } else if mode == .dependencies {
                 DependenciesSection(reader: reader, company: companyName)
             } else if mode == .guidance {
                 GuidanceSection(reader: reader, company: companyName)
+            } else if mode == .proxy {
+                ProxySection(reader: reader, company: companyName)
             } else {
                 readMode
             }
@@ -755,5 +757,128 @@ private struct GuidanceSection: View {
 
     private func color(_ verdict: String) -> Color {
         verdict == "above" ? .green : verdict == "below" ? .red : .blue
+    }
+}
+
+// MARK: - Proxy statement
+
+@MainActor
+private struct ProxySection: View {
+    @Environment(AppState.self) private var state
+    let reader: FilingReaderModel
+    let company: String
+
+    private struct Line: Identifiable {
+        let id = UUID()
+        let year: Int
+        let value: Double
+        let series: String
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            SectionCard(title: "Proxy statement",
+                        subtitle: "Claude reads the latest proxy (DEF 14A): pay, pay versus performance, the board, ownership and related parties. The flags are worked out from those figures.") {
+                HStack {
+                    Button {
+                        reader.loadProxy(state: state, company: company, extract: true)
+                    } label: {
+                        Label(reader.proxy == nil ? "Read the proxy statement with Claude" : "Check for a newer proxy", systemImage: "sparkles")
+                    }
+                    .disabled(!state.hasAnthropicKey || reader.proxyStatus != nil)
+                    if let s = reader.proxyStatus {
+                        ProgressView().controlSize(.small)
+                        Text(s).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if !state.hasAnthropicKey { Text("Needs an Anthropic API key (Settings → Claude).").font(.caption).foregroundStyle(.secondary) }
+                if let e = reader.proxyError { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                if let p = reader.proxy {
+                    Text("\(p.report.fiscalYear) proxy, filed \(Fmt.date(p.filedAt)). \(p.report.summary)").font(.callout)
+                }
+            }
+            if let p = reader.proxy { cards(p.report, ProxyAnalysis(p.report)) }
+        }
+        .textSelection(.enabled)
+        .task { reader.loadProxy(state: state, company: company, extract: false) }
+    }
+
+    @ViewBuilder private func cards(_ r: ProxyReport, _ a: ProxyAnalysis) -> some View {
+        if !a.flags.isEmpty {
+            SectionCard(title: "Worth a look") {
+                ForEach(a.flags, id: \.self) { Label($0, systemImage: "exclamationmark.circle").font(.callout).foregroundStyle(.orange) }
+            }
+        }
+        SectionCard(title: "CEO pay: \(r.ceo.name)", subtitle: "Summary Compensation Table, latest year.") {
+            HStack(spacing: 10) {
+                StatTile(title: "Total pay", value: money(r.ceo.totalPay))
+                StatTile(title: "Change on prior year", value: a.payChangePercent.map { Fmt.percent($0) } ?? "–")
+                StatTile(title: "Pay ratio", value: r.payRatio > 0 ? String(format: "%.0f : 1", r.payRatio) : "–", detail: "vs median employee")
+                StatTile(title: "Say-on-pay support", value: r.sayOnPaySupport >= 0 ? String(format: "%.0f%%", r.sayOnPaySupport) : "–",
+                         tint: r.sayOnPaySupport >= 0 && r.sayOnPaySupport < 70 ? .orange : .primary)
+            }
+            let parts: [(String, Double)] = [("Salary", r.ceo.salary), ("Bonus", r.ceo.bonus), ("Stock awards", r.ceo.stockAwards),
+                                             ("Option awards", r.ceo.optionAwards), ("Cash incentive", r.ceo.nonEquityIncentive), ("Other", r.ceo.other)]
+                .filter { $0.1 > 0 }
+            if !parts.isEmpty {
+                Chart(parts, id: \.0) { part in
+                    BarMark(x: .value("USD millions", part.1), y: .value("Component", part.0))
+                        .foregroundStyle(Color.accentColor.opacity(0.75))
+                        .annotation(position: .trailing) { Text(money(part.1)).font(.caption2) }
+                }
+                .frame(height: CGFloat(parts.count) * 26 + 20)
+            }
+        }
+        if r.payVersusPerformance.count >= 2 {
+            let rows = r.payVersusPerformance.sorted { $0.year < $1.year }
+            let firstPay = rows.first?.ceoCompensationActuallyPaid ?? 1
+            let lines = rows.flatMap { row in
+                [Line(year: row.year, value: firstPay != 0 ? row.ceoCompensationActuallyPaid / firstPay * 100 : 0, series: "CEO pay actually paid"),
+                 Line(year: row.year, value: row.tsrValueOf100, series: "Shareholder return ($100 invested)")]
+            }
+            SectionCard(title: "Pay versus performance",
+                        subtitle: "CEO pay actually paid (first year = 100) against the value of $100 invested in the shares. Moved together in \(a.alignedYears) of \(a.comparedYears) years.") {
+                Chart(lines) { l in
+                    LineMark(x: .value("Year", String(l.year)), y: .value("Index", l.value), series: .value("Series", l.series))
+                        .foregroundStyle(by: .value("Series", l.series))
+                        .symbol(by: .value("Series", l.series))
+                }
+                .frame(height: 200)
+            }
+        }
+        HStack(alignment: .top, spacing: 14) {
+            SectionCard(title: "Board") {
+                HStack(spacing: 10) {
+                    StatTile(title: "Directors", value: "\(r.board.directors)")
+                    StatTile(title: "Independent", value: a.independencePercent.map { String(format: "%.0f%%", $0) } ?? "–")
+                }
+                Text(r.board.ceoIsChair ? (r.board.leadIndependentDirector ? "The CEO chairs the board; there is a lead independent director." : "The CEO chairs the board.")
+                     : "The chair is not the CEO.").font(.callout)
+            }
+            .frame(maxWidth: .infinity)
+            SectionCard(title: "Ownership", subtitle: r.ownership.asOf.isEmpty ? nil : "As of \(r.ownership.asOf)") {
+                if r.ownership.directorsAndOfficersPercent >= 0 {
+                    Text(String(format: "Directors and executive officers as a group: %.1f%%", r.ownership.directorsAndOfficersPercent))
+                        .font(.callout.weight(.medium))
+                    Text("Used as this company's insider ownership in the screener.").font(.caption).foregroundStyle(.secondary)
+                }
+                ForEach(r.ownership.majorHolders) { h in
+                    HStack { Text(h.name).font(.callout); Spacer(); Text(String(format: "%.1f%%", h.percent)).font(.callout.monospacedDigit()) }
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+        if !r.relatedParties.isEmpty || !r.shareholderProposals.isEmpty {
+            SectionCard(title: "Related parties and proposals") {
+                ForEach(r.relatedParties) { rp in
+                    Text("• \(rp.counterparty): \(rp.description)" + (rp.amount >= 0 ? " (\(money(rp.amount)))" : "")).font(.callout)
+                }
+                ForEach(r.shareholderProposals, id: \.self) { Text("• Proposal: \($0)").font(.callout) }
+            }
+        }
+    }
+
+    private func money(_ millions: Double) -> String {
+        millions < 0 ? "–" : FilingFormat.compact(millions * 1_000_000, unit: "USD")
     }
 }

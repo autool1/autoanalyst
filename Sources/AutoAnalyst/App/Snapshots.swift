@@ -46,7 +46,7 @@ enum SnapshotRunner {
         }
         if let t = state.watchlist.first {
             scenes.append(("90-company-\(t.lowercased())", { state.selection = .search; state.openCompany(t) }))
-            for (i, mode) in ["Guidance", "Dependencies & obligations"].enumerated() {
+            for (i, mode) in ["Guidance", "Dependencies & obligations", "Proxy"].enumerated() {
                 scenes.append(("9\(i + 1)-company-\(slug(mode))", {
                     state.selection = .search
                     state.path = NavigationPath()
@@ -65,6 +65,9 @@ enum SnapshotRunner {
             try? await Task.sleep(nanoseconds: settle * 1_000_000_000)
             let file = out.appendingPathComponent(name + ".png")
             if capture(window, to: file) { written.append(file.lastPathComponent) }
+            // Long pages: also the whole scrolled content (the window can't be taller than the screen).
+            let full = out.appendingPathComponent(name + "-full.png")
+            if tall, captureScrollContent(window, to: full) { written.append(full.lastPathComponent) }
         }
         print("snapshots: wrote \(written.count) of \(scenes.count) screens to \(out.path)")
         NSApplication.shared.terminate(nil)
@@ -83,6 +86,23 @@ enum SnapshotRunner {
             try? await Task.sleep(nanoseconds: 100_000_000)
         }
         return nil
+    }
+
+    /// Draws the main scroll view's entire document (not just the visible part) into a PNG.
+    static func captureScrollContent(_ window: NSWindow, to url: URL) -> Bool {
+        func scrollViews(_ v: NSView) -> [NSScrollView] {
+            (v as? NSScrollView).map { [$0] } ?? [] + v.subviews.flatMap(scrollViews)
+        }
+        guard let root = window.contentView,
+              let scroll = scrollViews(root).filter({ ($0.documentView?.bounds.height ?? 0) > $0.contentSize.height + 10 })
+                .max(by: { $0.frame.width * $0.frame.height < $1.frame.width * $1.frame.height }),
+              let doc = scroll.documentView else { return false }
+        doc.layoutSubtreeIfNeeded()
+        let bounds = doc.bounds
+        guard bounds.height > 0, let rep = doc.bitmapImageRepForCachingDisplay(in: bounds) else { return false }
+        doc.cacheDisplay(in: bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        return (try? png.write(to: url)) != nil
     }
 
     /// Draws the window's view hierarchy (title bar and toolbar included) into a PNG.
@@ -222,5 +242,28 @@ enum SnapshotRunner {
                 otherConcentrations: ["Most assembly at one facility in Penang"])
         }
         try? await store.save(deps, to: StoreFiles.dependencies)
+
+        if let proxyFiling = filings.filter(ProxyReport.isProxy).max(by: { $0.filedAt < $1.filedAt }) {
+            let report = ProxyReport(
+                fiscalYear: "FY2025",
+                summary: "CEO pay rose sharply on a large stock award while shareholder returns slipped; the CEO also chairs the board.",
+                ceo: .init(name: "Dana Whitfield", totalPay: 18.4, priorTotalPay: 12.9, salary: 1.2, bonus: 0, stockAwards: 13.1,
+                           optionAwards: 1.8, nonEquityIncentive: 2.1, other: 0.2),
+                payRatio: 212,
+                payVersusPerformance: [.init(year: 2021, ceoCompensationActuallyPaid: 9.8, tsrValueOf100: 118, netIncome: 610),
+                                       .init(year: 2022, ceoCompensationActuallyPaid: 6.1, tsrValueOf100: 97, netIncome: 540),
+                                       .init(year: 2023, ceoCompensationActuallyPaid: 14.2, tsrValueOf100: 131, netIncome: 702),
+                                       .init(year: 2024, ceoCompensationActuallyPaid: 16.0, tsrValueOf100: 152, netIncome: 815),
+                                       .init(year: 2025, ceoCompensationActuallyPaid: 21.5, tsrValueOf100: 144, netIncome: 790)],
+                board: .init(directors: 11, independent: 9, ceoIsChair: true, leadIndependentDirector: false),
+                ownership: .init(directorsAndOfficersPercent: 6.4, asOf: "March 2, 2026",
+                                 majorHolders: [.init(name: "Vanguard Group", percent: 8.9), .init(name: "BlackRock", percent: 7.2),
+                                                .init(name: "Whitfield Family Trust", percent: 5.1)]),
+                relatedParties: [.init(counterparty: "Whitfield Aviation LLC", description: "Charter flights for executives, owned by the CEO's brother", amount: 1.4)],
+                sayOnPaySupport: 68,
+                shareholderProposals: ["Separate the roles of chair and CEO (the board recommends against)"])
+            try? await store.save([proxyFiling.accessionNumber: SavedProxy(ticker: t, filedAt: proxyFiling.filedAt, report: report)],
+                                  to: StoreFiles.proxies)
+        }
     }
 }

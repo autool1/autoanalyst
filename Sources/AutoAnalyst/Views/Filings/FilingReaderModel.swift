@@ -52,6 +52,12 @@ final class FilingReaderModel {
     var guidanceError: String?
     var guidancePending = 0
 
+    // Proxy statement (latest DEF 14A, extracted by Claude, saved per filing)
+    var proxy: SavedProxy?
+    var proxyFiling: Filing?
+    var proxyStatus: String?
+    var proxyError: String?
+
     private var loadTask: Task<Void, Never>?
     private var claudeTask: Task<Void, Never>?
 
@@ -314,6 +320,37 @@ final class FilingReaderModel {
                 guidance = saved.values.filter { $0.ticker == t }.sorted { $0.filedAt > $1.filedAt }
             } catch {
                 guidanceError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Loads the saved extraction of the latest proxy statement; with `extract`, asks Claude if it's missing.
+    /// The proxy's directors-and-officers ownership then replaces the Form 4 estimate for this company.
+    func loadProxy(state: AppState, company: String, extract: Bool) {
+        guard proxyStatus == nil else { return }
+        let provider = state.filings, t = ticker, store = JSONStore()
+        let analyst = state.filingAnalyst()
+        proxyError = nil
+        proxyStatus = "Finding the latest proxy statement…"
+        Task {
+            defer { proxyStatus = nil }
+            do {
+                guard let f = try await provider.filings(t, limit: 300).filter(ProxyReport.isProxy).max(by: { $0.filedAt < $1.filedAt }) else {
+                    throw ProviderError.notFound("proxy statement (DEF 14A) for \(t)")
+                }
+                proxyFiling = f
+                var saved = await store.load([String: SavedProxy].self, from: StoreFiles.proxies) ?? [:]
+                if saved[f.accessionNumber] == nil, extract {
+                    proxyStatus = "Claude is reading the proxy statement filed \(DateFormats.ymd.string(from: f.filedAt))…"
+                    let doc = try await provider.filingDocument(t, filing: f)
+                    let report = try await analyst.proxy(company: company, filing: f, document: doc)
+                    saved[f.accessionNumber] = SavedProxy(ticker: t, filedAt: f.filedAt, report: report)
+                    try? await store.save(saved, to: StoreFiles.proxies)
+                    state.applyProxyOwnership(Array(saved.values))
+                }
+                proxy = saved[f.accessionNumber] ?? saved.values.filter { $0.ticker == t }.max { $0.filedAt < $1.filedAt }
+            } catch {
+                proxyError = error.localizedDescription
             }
         }
     }

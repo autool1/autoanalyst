@@ -85,6 +85,8 @@ public enum StoreFiles {
     public static let dependencies = "dependencies.json"
     /// Claude's results-release extractions (SavedGuidance), by accession number.
     public static let guidance = "guidance.json"
+    /// Claude's proxy statement extractions (SavedProxy), by accession number.
+    public static let proxies = "proxies.json"
     public static let notes = "notes.json"
     public static let alerts = "alerts.json"
     public static let alertState = "alert-state.json"

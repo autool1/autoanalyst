@@ -2300,3 +2300,80 @@ final class GuidanceTests: XCTestCase {
         XCTAssertFalse(CheckInEngine.prompt(hypothesis: h, today: today, progress: nil).contains("Management guidance"))
     }
 }
+
+final class ProxyTests: XCTestCase {
+    func report(total: Double = 18.4, prior: Double = 12.9, pvp: [(Int, Double, Double)] = [(2023, 10, 120), (2024, 12, 130), (2025, 16, 110)],
+                directors: Int = 10, independent: Int = 9, ceoChair: Bool = false, lead: Bool = true, dno: Double = 6.4,
+                sayOnPay: Double = 92, related: [ProxyReport.RelatedParty] = []) -> ProxyReport {
+        ProxyReport(fiscalYear: "FY2025", summary: "",
+                    ceo: .init(name: "CEO", totalPay: total, priorTotalPay: prior, salary: 1, bonus: 0, stockAwards: 10, optionAwards: 0,
+                               nonEquityIncentive: 2, other: 0),
+                    payRatio: 200, payVersusPerformance: pvp.map { .init(year: $0.0, ceoCompensationActuallyPaid: $0.1, tsrValueOf100: $0.2, netIncome: -1) },
+                    board: .init(directors: directors, independent: independent, ceoIsChair: ceoChair, leadIndependentDirector: lead),
+                    ownership: .init(directorsAndOfficersPercent: dno, asOf: "", majorHolders: []),
+                    relatedParties: related, sayOnPaySupport: sayOnPay, shareholderProposals: [])
+    }
+
+    func testSchemaIsClosedAndComplete() {
+        func check(_ schema: [String: Any]) {
+            if schema["type"] as? String == "object" {
+                let props = schema["properties"] as? [String: Any] ?? [:]
+                XCTAssertEqual(Set(schema["required"] as? [String] ?? []), Set(props.keys))
+                XCTAssertEqual(schema["additionalProperties"] as? Bool, false)
+                props.values.compactMap { $0 as? [String: Any] }.forEach(check)
+            }
+            if let items = schema["items"] as? [String: Any] { check(items) }
+        }
+        check(ProxyReport.jsonSchema)
+    }
+
+    func testAnalysisFlagsAndAlignment() throws {
+        let quiet = ProxyAnalysis(report(total: 13, prior: 12.9, pvp: [(2023, 10, 120), (2024, 12, 130)]))
+        XCTAssertEqual(quiet.flags, [])
+        XCTAssertEqual(quiet.alignedYears, 1); XCTAssertEqual(quiet.comparedYears, 1)
+        XCTAssertEqual(try XCTUnwrap(quiet.independencePercent), 90, accuracy: 1e-9)
+
+        let a = ProxyAnalysis(report(directors: 9, independent: 5, ceoChair: true, lead: false, sayOnPay: 61,
+                                     related: [.init(counterparty: "Brother LLC", description: "Leases", amount: 2.5),
+                                               .init(counterparty: "Tiny Co", description: "Supplies", amount: 0.05)]))
+        XCTAssertEqual(try XCTUnwrap(a.payChangePercent), (18.4 / 12.9 - 1) * 100, accuracy: 1e-9)
+        XCTAssertEqual(a.alignedYears, 1); XCTAssertEqual(a.comparedYears, 2)      // 2025: pay up, returns down
+        XCTAssertEqual(a.flags, [
+            "The CEO also chairs the board, with no lead independent director.",
+            "Only 56% of directors are independent.",
+            "CEO pay rose 43% in a year when shareholder returns fell.",
+            "Only 61% support in last year's say-on-pay vote.",
+            "1 related-party transaction disclosed.",
+        ])
+        XCTAssertTrue(ProxyAnalysis(report(pvp: [(2022, 10, 100), (2023, 12, 90), (2024, 9, 110), (2025, 11, 100)]))
+            .flags.contains("CEO pay actually paid moved against shareholder returns in most years."))
+    }
+
+    func testOwnershipOverridesUseNewestRecentProxyWithAFigure() {
+        let now = Date()
+        let saved = [
+            SavedProxy(ticker: "A", filedAt: now.addingTimeInterval(-400 * 86_400), report: report(dno: 30)),
+            SavedProxy(ticker: "A", filedAt: now.addingTimeInterval(-30 * 86_400), report: report(dno: 45)),
+            SavedProxy(ticker: "B", filedAt: now.addingTimeInterval(-500 * 86_400), report: report(dno: 12)),   // too old
+            SavedProxy(ticker: "C", filedAt: now, report: report(dno: -1)),                                     // not given
+        ]
+        let o = ProxyOwnership.overrides(saved, now: now)
+        XCTAssertEqual(o, ["A": 45])
+        let u = ProxyOwnership.apply(o, to: [UniverseEntry(ticker: "A", name: "A", values: [ParameterID.insiderOwnership.rawValue: 6]),
+                                             UniverseEntry(ticker: "B", name: "B", values: [ParameterID.insiderOwnership.rawValue: 3])])
+        XCTAssertEqual(u.map { $0.values[ParameterID.insiderOwnership.rawValue] }, [45, 3])
+    }
+
+    func testExcerptKeepsPassagesAroundKeywords() {
+        let filler = (0..<200).map { "Routine paragraph number \($0) about meeting logistics." }
+        let text = (filler.prefix(100) + ["SUMMARY COMPENSATION TABLE", "Name | Salary | Stock awards | Total", "Dana | 1,200,000 | 13,100,000 | 18,400,000"]
+                    + filler.suffix(100) + ["Security Ownership of Certain Beneficial Owners", "All directors and executive officers as a group (14 persons) 6.4%"])
+            .joined(separator: "\n")
+        let e = ProxyReport.excerpt(FilingDocument(sections: [FilingSection(key: "DEF 14A", title: "Proxy", text: text)], sourceURLs: []), following: 3)
+        XCTAssertTrue(e.contains("Dana | 1,200,000 | 13,100,000 | 18,400,000"))
+        XCTAssertTrue(e.contains("as a group (14 persons) 6.4%"))
+        XCTAssertFalse(e.contains("Routine paragraph number 50 "))
+        XCTAssertTrue(ProxyReport.isProxy(Filing(accessionNumber: "a", form: "DEF 14A", filedAt: Date(), reportDate: nil, description: nil,
+                                                 items: nil, documentURL: nil, indexURL: nil)))
+    }
+}

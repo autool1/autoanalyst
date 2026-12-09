@@ -416,6 +416,17 @@ final class AppState {
         return shares
     }
 
+    /// Uses directors-and-officers ownership from extracted proxy statements in place of the Form 4 estimate.
+    func applyProxyOwnership(_ saved: [SavedProxy]) {
+        let overrides = ProxyOwnership.overrides(saved)
+        guard !overrides.isEmpty, universe.contains(where: { overrides[$0.ticker] != nil }) else { return }
+        universe = ProxyOwnership.apply(overrides, to: universe)
+        if !isDemo {
+            let snapshot = universe, store = self.store
+            Task { try? await store.save(snapshot, to: StoreFiles.universe) }
+        }
+    }
+
     /// Estimates insider ownership for every universe company from eight quarters of the SEC's Form 3/4/5 data sets.
     func startInsiderSync() {
         guard insiderTask == nil, !universe.isEmpty else { return }
@@ -430,13 +441,16 @@ final class AppState {
             do {
                 let shares = try await Self.sharesOutstanding(for: snapshot, store: store, market: market)
                 let listing = try await edgar.listedCompanies()
-                let (updated, info) = try await InsiderOwnershipSync(edgar: edgar).run(universe: snapshot, sharesOutstanding: shares,
+                var (updated, info) = try await InsiderOwnershipSync(edgar: edgar).run(universe: snapshot, sharesOutstanding: shares,
                                                                                        listing: listing) { [weak self] status in
                     Task { @MainActor [weak self] in
                         guard let self, self.isInsiderSyncing else { return }
                         self.insiderStatus = status
                     }
                 }
+                // Companies whose proxy statement was read keep the proxy's own figure.
+                let proxies = await store.load([String: SavedProxy].self, from: StoreFiles.proxies) ?? [:]
+                updated = ProxyOwnership.apply(ProxyOwnership.overrides(Array(proxies.values)), to: updated)
                 try? await store.save(updated, to: StoreFiles.universe)
                 try? await store.save(info, to: StoreFiles.insiderSync)
                 self?.universe = updated
