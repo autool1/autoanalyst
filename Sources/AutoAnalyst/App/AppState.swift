@@ -12,6 +12,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
     case compare = "Compare"
     case calendar = "Calendar"
     case macro = "Macro"
+    case situations = "Special Situations"
     case market = "Market Overview"
     case portfolio = "Paper Portfolio"
     case hub = "Research Hub"
@@ -32,6 +33,7 @@ enum SidebarItem: String, CaseIterable, Identifiable, Hashable {
         case .hypothesis: return "wand.and.stars"
         case .compare: return "rectangle.split.3x1"
         case .calendar: return "calendar"
+        case .situations: return "arrow.triangle.branch"
         case .macro: return "globe.americas"
         case .market: return "square.grid.3x3"
         case .portfolio: return "briefcase"
@@ -67,6 +69,7 @@ final class AppState {
     private(set) var historicalFundamentals: any HistoricalFundamentalsProvider = DemoProvider()
     private(set) var segmentProvider: any SegmentProvider = DemoProvider()
     private(set) var macroCalendar: any MacroCalendarProvider = DemoProvider()
+    private(set) var situations: any SpecialSituationsProvider = DemoProvider()
     private(set) var isDemo = true
     private(set) var macroIsDemo = true
 
@@ -184,6 +187,7 @@ final class AppState {
         if SnapshotMode.isActive || forceDemo || finnhubKey.isEmpty {
             let demo = DemoProvider()
             market = demo; prices = demo; filings = demo; earningsCalendar = demo; fundsProvider = demo; historicalFundamentals = demo; segmentProvider = demo
+            situations = demo
             isDemo = true
         } else {
             let finnhub = FinnhubProvider(apiKey: finnhubKey, searchExchange: globalSearch ? nil : "US", cache: cache)
@@ -200,6 +204,7 @@ final class AppState {
             fundsProvider = edgar
             historicalFundamentals = edgar
             segmentProvider = edgar
+            situations = edgar
             isDemo = false
         }
         if SnapshotMode.isActive || forceDemo || fredKey.isEmpty {

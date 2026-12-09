@@ -584,3 +584,24 @@ extension DemoProvider: ExchangeListingProvider {
     public func listedSymbols(exchange: String) async throws -> [ListedCompany] { [] }
 }
 
+
+extension DemoProvider: SpecialSituationsProvider {
+    public func specialSituations(days: Int) async throws -> [SpecialSituation] {
+        let u = Self.universe()
+        guard u.count > 12 else { return [] }
+        let now = Date()
+        func ago(_ d: Double) -> Date { now.addingTimeInterval(-d * 86_400) }
+        func x(_ kind: SpecialSituation.Kind, _ e: UniverseEntry, _ others: [String], _ first: Double, _ last: Double, _ n: Int, _ form: String) -> SpecialSituation {
+            SpecialSituation(kind: kind, company: e.name, ticker: e.ticker, cik: nil, otherParties: others, firstFiled: ago(first), lastFiled: ago(last),
+                             filingCount: n, latestForm: form, latestAccession: "demo-\(kind.rawValue)-\(e.ticker)", documentURL: nil)
+        }
+        return [
+            x(.tenderOffer, u[3], ["Northwind Holdings"], 12, 1, 4, "SC TO-T/A"),
+            x(.activistStake, u[7], ["Litware Capital Partners"], 2, 2, 1, "SCHEDULE 13D"),
+            x(.spinOff, u[2], [], 40, 5, 3, "10-12B/A"),
+            x(.mergerVote, u[9], [], 20, 8, 2, "DEFM14A"),
+            x(.goingPrivate, u[11], ["Founder group"], 30, 15, 2, "SC 13E3/A"),
+            x(.buybackTender, u[5], [], 18, 18, 1, "SC TO-I"),
+        ].filter { now.timeIntervalSince($0.lastFiled) <= Double(days) * 86_400 }
+    }
+}

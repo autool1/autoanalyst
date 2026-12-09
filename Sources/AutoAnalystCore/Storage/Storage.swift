@@ -87,6 +87,8 @@ public enum StoreFiles {
     public static let guidance = "guidance.json"
     /// Claude's proxy statement extractions (SavedProxy), by accession number.
     public static let proxies = "proxies.json"
+    /// Claude's special-situation summaries, by accession number.
+    public static let situationSummaries = "situation-summaries.json"
     public static let notes = "notes.json"
     public static let alerts = "alerts.json"
     public static let alertState = "alert-state.json"

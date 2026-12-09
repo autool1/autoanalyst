@@ -11,10 +11,11 @@ public struct AlertRule: Codable, Hashable, Sendable, Identifiable {
         case insiderBuying = "Insider open-market purchase"
         case screenerChange = "Screener top list changes"
         case journalTargets = "Hypothesis hits a target or its horizon"
+        case specialSituation = "Spin-off, tender offer, merger vote or activist stake"
 
         public var id: String { rawValue }
         public var needsTicker: Bool { self == .priceAbove || self == .priceBelow }
-        public var allowsWatchlist: Bool { self == .dailyMove || self == .newFiling || self == .insiderBuying }
+        public var allowsWatchlist: Bool { self == .dailyMove || self == .newFiling || self == .insiderBuying || self == .specialSituation }
         public var needsLevel: Bool { self == .priceAbove || self == .priceBelow || self == .dailyMove }
     }
 
@@ -53,6 +54,7 @@ public struct AlertRule: Codable, Hashable, Sendable, Identifiable {
         case .insiderBuying: return "\(ticker ?? "Watchlist"): insider open-market purchase"
         case .screenerChange: return "Screener top \(topN) changes"
         case .journalTargets: return "Saved hypotheses: bear/bull target crossed or horizon reached"
+        case .specialSituation: return "\(ticker ?? "Watchlist"): spin-off, tender offer, going private, merger vote or activist stake"
         }
     }
 }
@@ -88,6 +90,8 @@ public struct AlertState: Codable, Hashable, Sendable {
     public var dailyMoveSent: Set<String> = []
     /// "hypothesisID|bear" etc.
     public var journalSent: Set<String> = []
+    /// Accession numbers of special-situation filings already seen (nil until the first check).
+    public var seenSituations: Set<String>?
 
     public init() {}
 }
@@ -103,6 +107,8 @@ public struct MonitorSnapshot: Sendable {
     public var watchlist: [String]
     /// Normalized parameter values per ticker, for hypotheses' kill criteria.
     public var metrics: [String: [String: Double]]
+    /// Recent special situations (fetched only when a rule needs them).
+    public var specialSituations: [SpecialSituation] = []
 
     public init(quotes: [String: Quote] = [:], filings: [String: [Filing]] = [:], insiders: [String: [InsiderTransaction]] = [:],
                 topByProfile: [UUID: [String]] = [:], profileNames: [UUID: String] = [:], hypotheses: [SavedHypothesis] = [],
@@ -135,7 +141,7 @@ public enum AlertEngine {
             case .newFiling: f.formUnion(targets)
             case .insiderBuying: i.formUnion(targets)
             case .journalTargets: q.formUnion(hypotheses.map(\.input.ticker))
-            case .screenerChange: break
+            case .screenerChange, .specialSituation: break
             }
         }
         return (q, f, i)
@@ -223,6 +229,21 @@ public enum AlertEngine {
                 }
                 st.lastTop[pid] = current
 
+            case .specialSituation:
+                let watch = Set(r.ticker.map { [$0] } ?? s.watchlist)
+                let relevant = s.specialSituations.filter { ($0.ticker.map(watch.contains) ?? false) }
+                if let seen = st.seenSituations {
+                    for x in relevant where !seen.contains(x.latestAccession) {
+                        events.append(AlertEvent(ruleID: r.id, ticker: x.ticker, title: "\(x.ticker ?? x.company): \(x.kind.rawValue.lowercased())",
+                                                 body: "\(x.latestForm) filed \(DateFormats.ymd.string(from: x.lastFiled))"
+                                                     + (x.otherParties.isEmpty ? "" : " · \(x.otherParties.prefix(2).joined(separator: ", "))")
+                                                     + ". \(x.kind.explanation)"))
+                    }
+                    st.seenSituations = seen.union(relevant.map(\.latestAccession))
+                } else {
+                    st.seenSituations = Set(relevant.map(\.latestAccession))       // first check: remember, don't alert
+                }
+
             case .journalTargets:
                 for h in s.hypotheses {
                     guard let p = h.projection, let q = s.quotes[h.input.ticker] else { continue }
@@ -273,6 +294,7 @@ public enum AlertEngine {
         AlertRule(kind: .newFiling, forms: ["8-K", "10-Q", "10-K"]),
         AlertRule(kind: .insiderBuying),
         AlertRule(kind: .journalTargets),
+        AlertRule(kind: .specialSituation),
     ]
 }
 

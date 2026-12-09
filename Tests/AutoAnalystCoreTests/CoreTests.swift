@@ -2377,3 +2377,87 @@ final class ProxyTests: XCTestCase {
                                                  items: nil, documentURL: nil, indexURL: nil)))
     }
 }
+
+final class SpecialSituationsTests: XCTestCase {
+    func hit(_ form: String, _ date: String, _ adsh: String, _ names: [String], ciks: [String] = ["0001380106"]) -> [String: Any] {
+        ["_id": "\(adsh):doc.htm", "_source": ["form": form, "file_date": date, "adsh": adsh, "display_names": names, "ciks": ciks]]
+    }
+    func response(_ hits: [[String: Any]], total: Int? = nil) -> Data {
+        try! JSONSerialization.data(withJSONObject: ["hits": ["total": ["value": total ?? hits.count], "hits": hits]])
+    }
+
+    func testDisplayNames() {
+        let a = SpecialSituationsSearch.parseDisplayName("RAPID MICRO BIOSYSTEMS, INC.  (RPID)  (CIK 0001380106)")
+        XCTAssertEqual(a.name, "RAPID MICRO BIOSYSTEMS, INC."); XCTAssertEqual(a.ticker, "RPID"); XCTAssertEqual(a.cik, "0001380106")
+        let b = SpecialSituationsSearch.parseDisplayName("Merck KGaA  (CIK 0001764133)")
+        XCTAssertEqual(b.name, "Merck KGaA"); XCTAssertNil(b.ticker)
+        XCTAssertEqual(SpecialSituationsSearch.parseDisplayName("Alphabet Inc.  (GOOGL, GOOG)  (CIK 0001652044)").ticker, "GOOGL")
+    }
+
+    func testGroupsAmendmentsPerCompanyAndKeepsLatestDocument() throws {
+        let rpid = "RAPID MICRO BIOSYSTEMS, INC.  (RPID)  (CIK 0001380106)", merck = "Merck KGaA  (CIK 0001764133)"
+        let parsed = SpecialSituationsSearch.parse(response([
+            hit("SC TO-T", "2026-11-20", "0001-26-1", [rpid, merck]),
+            hit("SC 14D9/A", "2026-12-09", "0001-26-3", [rpid, merck]),
+            hit("SC TO-T/A", "2026-12-01", "0001-26-2", [rpid, merck]),
+        ], total: 3))
+        XCTAssertEqual(parsed.total, 3)
+        let g = SpecialSituationsSearch.group(parsed.hits, kind: .tenderOffer)
+        let s = try XCTUnwrap(g.first)
+        XCTAssertEqual(g.count, 1)
+        XCTAssertEqual(s.ticker, "RPID")
+        XCTAssertEqual(s.otherParties, ["Merck KGaA"])
+        XCTAssertEqual(s.filingCount, 3)
+        XCTAssertEqual(s.latestForm, "SC 14D9/A")
+        XCTAssertEqual(DateFormats.ymd.string(from: s.firstFiled), "2026-11-20")
+        XCTAssertEqual(s.documentURL?.absoluteString, "https://www.sec.gov/Archives/edgar/data/1380106/0001263/doc.htm")
+    }
+
+    func testActivistStakesCountInitialFilingsOnly() {
+        let parsed = SpecialSituationsSearch.parse(response([
+            hit("SCHEDULE 13D", "2026-12-01", "a1", ["Target Co  (TGT)  (CIK 1)", "Activist LP  (CIK 2)"]),
+            hit("SCHEDULE 13D/A", "2026-12-05", "a2", ["Other Co  (OTH)  (CIK 3)", "Fund  (CIK 4)"]),
+        ]))
+        let g = SpecialSituationsSearch.group(parsed.hits, kind: .activistStake)
+        XCTAssertEqual(g.map(\.ticker), ["TGT"])
+        XCTAssertEqual(SpecialSituationsSearch.parse(Data("{}".utf8)).hits.count, 0)
+    }
+
+    func testSearchURL() {
+        let u = SpecialSituationsSearch.url(forms: ["SC TO-T", "SC 14D9"], from: DateFormats.ymd.date(from: "2026-11-01")!,
+                                            to: DateFormats.ymd.date(from: "2026-12-01")!, offset: 100).absoluteString
+        XCTAssertTrue(u.hasPrefix("https://efts.sec.gov/LATEST/search-index?forms=SC%20TO-T,SC%2014D9&dateRange=custom"))
+        XCTAssertTrue(u.contains("startdt=2026-11-01") && u.contains("enddt=2026-12-01") && u.contains("from=100"))
+    }
+
+    func testAlertArmsThenFiresForWatchlistCompanies() {
+        let rule = AlertRule(kind: .specialSituation)
+        var state = AlertState()
+        func s(_ t: String, _ acc: String) -> SpecialSituation {
+            SpecialSituation(kind: .tenderOffer, company: t, ticker: t, cik: nil, otherParties: ["Bidder"], firstFiled: Date(), lastFiled: Date(),
+                             filingCount: 1, latestForm: "SC TO-T", latestAccession: acc, documentURL: nil)
+        }
+        func run(_ items: [SpecialSituation]) -> [AlertEvent] {
+            var snap = MonitorSnapshot(watchlist: ["AAA"])
+            snap.specialSituations = items
+            let r = AlertEngine.evaluate(rules: [rule], snapshot: snap, state: state)
+            state = r.state
+            return r.events
+        }
+        XCTAssertEqual(run([s("AAA", "1")]).count, 0)               // first check only remembers
+        let fired = run([s("AAA", "1"), s("AAA", "2"), s("ZZZ", "3")])
+        XCTAssertEqual(fired.map(\.ticker), ["AAA"])                 // new filing, watchlist only
+        XCTAssertTrue(fired.first?.title.contains("tender offer") ?? false)
+        XCTAssertEqual(run([s("AAA", "2")]).count, 0)
+        XCTAssertTrue(AlertEngine.defaultRules.contains { $0.kind == .specialSituation })
+    }
+
+    func testDemoSituationsAndDecodingOlderAlertState() async throws {
+        let demo = try await DemoProvider().specialSituations(days: 30)
+        XCTAssertEqual(Set(demo.map(\.kind)), Set(SpecialSituation.Kind.allCases))
+        let recent = try await DemoProvider().specialSituations(days: 3)
+        XCTAssertLessThan(recent.count, demo.count)
+        let old = try JSONDecoder().decode(AlertState.self, from: JSONEncoder().encode(AlertState()))
+        XCTAssertNil(old.seenSituations)
+    }
+}

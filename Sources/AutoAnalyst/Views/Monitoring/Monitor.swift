@@ -112,6 +112,9 @@ final class Monitor {
         for t in needed.insiders.sorted() {
             if let i = try? await market.insiderTransactions(t) { snapshot.insiders[t] = i }
         }
+        if rules.contains(where: { $0.enabled && $0.kind == .specialSituation }) {
+            snapshot.specialSituations = (try? await app.situations.specialSituations(days: 14)) ?? []
+        }
         for r in rules where r.enabled && r.kind == .screenerChange {
             guard let pid = r.profileID, let profile = app.profiles.first(where: { $0.id == pid }) else { continue }
             snapshot.topByProfile[pid] = Screener.run(profile, universe: app.universe, customMetrics: app.customMetrics).prefix(r.topN).map(\.entry.ticker)

@@ -10,7 +10,7 @@ struct ContentView: View {
         NavigationSplitView {
             List(selection: $state.selection) {
                 Section("Research") {
-                    ForEach([SidebarItem.ask, .search, .screener, .hypothesis, .compare, .market, .macro]) { item in
+                    ForEach([SidebarItem.ask, .search, .screener, .hypothesis, .compare, .market, .macro, .situations]) { item in
                         Label(item.rawValue, systemImage: item.icon).tag(item)
                     }
                 }
@@ -62,6 +62,7 @@ struct ContentView: View {
         case .funds: FundsView()
         case .notebook: NotebookView()
         case .brief: BriefView()
+        case .situations: SpecialSituationsView()
         }
     }
 }
