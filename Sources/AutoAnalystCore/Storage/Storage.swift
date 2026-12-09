@@ -83,6 +83,8 @@ public enum StoreFiles {
     public static let shortInterestSync = "short-interest-sync.json"
     /// Claude's 10-K dependency extractions, by accession number.
     public static let dependencies = "dependencies.json"
+    /// Claude's results-release extractions (SavedGuidance), by accession number.
+    public static let guidance = "guidance.json"
     public static let notes = "notes.json"
     public static let alerts = "alerts.json"
     public static let alertState = "alert-state.json"

@@ -2216,3 +2216,87 @@ final class OwnershipSignalTests: XCTestCase {
         XCTAssertTrue(demo.contains { ($0.values[ParameterID.insiderBuyers90D.rawValue] ?? 0) >= 3 })
     }
 }
+
+final class GuidanceTests: XCTestCase {
+    let d = { (s: String) in DateFormats.ymd.date(from: s)! }
+
+    func report(_ period: String, results: [GuidanceReport.Result], guidance: [GuidanceReport.Guide]) -> GuidanceReport {
+        GuidanceReport(periodReported: period, summary: "Summary \(period)", results: results, guidance: guidance)
+    }
+    func g(_ metric: String, _ label: String, _ period: String, _ low: Double, _ high: Double, unit: String = "usd_millions") -> GuidanceReport.Guide {
+        .init(metric: metric, label: label, period: period, low: low, high: high, unit: unit, statedChange: "not_stated", quote: "")
+    }
+    func r(_ metric: String, _ label: String, _ period: String, _ value: Double, unit: String = "usd_millions") -> GuidanceReport.Result {
+        .init(metric: metric, label: label, period: period, value: value, unit: unit)
+    }
+
+    func testSchemaIsClosedAndComplete() {
+        func check(_ schema: [String: Any]) {
+            if schema["type"] as? String == "object" {
+                let props = schema["properties"] as? [String: Any] ?? [:]
+                XCTAssertEqual(Set(schema["required"] as? [String] ?? []), Set(props.keys))
+                XCTAssertEqual(schema["additionalProperties"] as? Bool, false)
+                props.values.compactMap { $0 as? [String: Any] }.forEach(check)
+            }
+            if let items = schema["items"] as? [String: Any] { check(items) }
+        }
+        check(GuidanceReport.jsonSchema)
+    }
+
+    func testTrackRevisionsAndOutcomes() throws {
+        let saved = [
+            // Q2 release: guides Q3 revenue 100–110 and FY revenue 400–420.
+            SavedGuidance(ticker: "X", filedAt: d("2026-05-01"), report: report("FY2026-Q2",
+                results: [r("revenue", "Revenue", "FY2026-Q2", 95)],
+                guidance: [g("revenue", "Revenue", "FY2026-Q3", 100, 110), g("revenue", "Revenue", "FY2026", 400, 420),
+                           g("gross_margin", "Gross margin", "FY2026-Q3", 40, 42, unit: "percent")])),
+            // Q3 release: beats (112), margin within, raises FY to 420–430.
+            SavedGuidance(ticker: "X", filedAt: d("2026-08-01"), report: report("FY2026-Q3",
+                results: [r("revenue", "Revenue", "FY2026-Q3", 112), r("gross_margin", "Gross margin", "FY2026-Q3", 41, unit: "percent")],
+                guidance: [g("revenue", "Revenue", "FY2026", 420, 430), g("revenue", "Revenue", "FY2026-Q4", 105, 108)])),
+            // Q4 release: misses Q4, FY lands at 425 (within the latest range).
+            SavedGuidance(ticker: "X", filedAt: d("2026-11-01"), report: report("FY2026-Q4",
+                results: [r("revenue", "Revenue", "FY2026-Q4", 100), r("revenue", "Revenue", "FY2026", 425),
+                          r("eps_gaap", "EPS", "FY2026-Q4", 1.1, unit: "usd_per_share")],
+                guidance: [g("revenue", "Revenue", "FY2027", 450, 450)])),
+        ]
+        let t = GuidanceTrack.build(saved)
+        let verdicts = Dictionary(uniqueKeysWithValues: t.outcomes.map { ("\($0.label) \($0.period)", $0.verdict) })
+        XCTAssertEqual(verdicts, ["Revenue FY2026-Q3": "above", "Gross margin FY2026-Q3": "within",
+                                  "Revenue FY2026-Q4": "below", "Revenue FY2026": "within"])   // EPS had no guidance
+        let fy = try XCTUnwrap(t.revisions.first { $0.period == "FY2026" && $0.label == "Revenue" })
+        XCTAssertEqual(fy.points.map(\.midpoint), [410, 425])
+        XCTAssertEqual(fy.lastChange, "raised")
+        XCTAssertNil(t.revisions.first { $0.period == "FY2027" }?.lastChange)
+        XCTAssertEqual(t.latestSummary, "Summary FY2026-Q4")
+        XCTAssertTrue(t.promptText.contains("Revenue FY2026-Q3: $112M vs guidance $100M–$110M → above"))
+        XCTAssertTrue(t.promptText.contains("Guidance for Revenue FY2026: $400M–$420M → $420M–$430M (raised)"))
+    }
+
+    func testUnitsAndOtherLabelsKeepSeriesApart() {
+        let saved = [
+            SavedGuidance(ticker: "X", filedAt: d("2026-05-01"), report: report("Q", results: [],
+                guidance: [g("other", "Same-store sales growth", "FY2026", 2, 4, unit: "percent"),
+                           g("other", "Subscribers", "FY2026", 10, 12, unit: "other")])),
+            SavedGuidance(ticker: "X", filedAt: d("2026-08-01"), report: report("Q", results: [],
+                guidance: [g("other", "Same store sales growth", "FY2026", 1, 2, unit: "percent")])),
+        ]
+        let t = GuidanceTrack.build(saved)
+        XCTAssertEqual(t.revisions.count, 2)
+        XCTAssertEqual(t.revisions.first { $0.label.hasPrefix("Same") }?.lastChange, "lowered")   // labels matched loosely
+    }
+
+    func testResultsReleaseDetectionAndCheckInPrompt() {
+        let f = { (form: String, items: String?) in
+            Filing(accessionNumber: "a", form: form, filedAt: Date(), reportDate: nil, description: nil, items: items, documentURL: nil, indexURL: nil)
+        }
+        XCTAssertTrue(GuidanceReport.isResultsRelease(f("8-K", "2.02,9.01")))
+        XCTAssertFalse(GuidanceReport.isResultsRelease(f("8-K", "5.02")))
+        XCTAssertFalse(GuidanceReport.isResultsRelease(f("10-Q", nil)))
+        let h = JournalAndReportTests.makeSample(created: Date())
+        let today = CompanyContext(profile: h.context.profile, price: 100, metrics: [:], financials: [], headlines: [], analyst: nil)
+        XCTAssertTrue(CheckInEngine.prompt(hypothesis: h, today: today, progress: nil, guidance: "- Revenue raised")
+            .contains("## Management guidance and how results compared with it\n- Revenue raised"))
+        XCTAssertFalse(CheckInEngine.prompt(hypothesis: h, today: today, progress: nil).contains("Management guidance"))
+    }
+}

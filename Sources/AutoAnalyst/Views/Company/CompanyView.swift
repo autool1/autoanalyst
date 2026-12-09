@@ -20,6 +20,12 @@ struct CompanyView: View {
         _model = State(initialValue: CompanyViewModel(ticker: ticker))
     }
 
+    private func takeTabRequest() {
+        guard let raw = state.companyTabRequest, let t = Tab(rawValue: raw) else { return }
+        state.companyTabRequest = nil
+        tab = t
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -30,6 +36,8 @@ struct CompanyView: View {
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
+                .onAppear { takeTabRequest() }
+                .onChange(of: state.companyTabRequest) { _, _ in takeTabRequest() }
 
                 switch tab {
                 case .overview: OverviewSection(model: model)

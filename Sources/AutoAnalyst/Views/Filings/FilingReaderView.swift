@@ -12,7 +12,7 @@ struct FilingReaderView: View {
     @State private var mode: Mode = .read
 
     enum Mode: String, CaseIterable, Identifiable {
-        case read = "Read a filing", risks = "Risk-factor changes", dependencies = "Dependencies & obligations"
+        case read = "Read a filing", risks = "Risk-factor changes", dependencies = "Dependencies & obligations", guidance = "Guidance"
         var id: String { rawValue }
     }
 
@@ -26,16 +26,19 @@ struct FilingReaderView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             Picker("Mode", selection: $mode) { ForEach(Mode.allCases) { Text($0.rawValue).tag($0) } }
-                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 620)
+                .pickerStyle(.segmented).labelsHidden().frame(maxWidth: 720)
             if mode == .risks {
                 RiskDiffSection(reader: reader, company: companyName)
             } else if mode == .dependencies {
                 DependenciesSection(reader: reader, company: companyName)
+            } else if mode == .guidance {
+                GuidanceSection(reader: reader, company: companyName)
             } else {
                 readMode
             }
         }
-        .onAppear { selectDefault() }
+        .onAppear { selectDefault(); takeModeRequest() }
+        .onChange(of: state.readerModeRequest) { _, _ in takeModeRequest() }
         .onChange(of: company.filings.value?.count) { _, _ in selectDefault() }
     }
 
@@ -56,6 +59,12 @@ struct FilingReaderView: View {
                 }
             }
         }
+    }
+
+    private func takeModeRequest() {
+        guard let raw = state.readerModeRequest, let m = Mode(rawValue: raw) else { return }
+        state.readerModeRequest = nil
+        mode = m
     }
 
     private func selectDefault() {
@@ -675,5 +684,76 @@ private struct DependenciesSection: View {
             if !quote.isEmpty { Text("“\(quote)”").font(.caption).italic().foregroundStyle(.secondary) }
         }
         .padding(.vertical, 2)
+    }
+}
+
+// MARK: - Guidance
+
+@MainActor
+private struct GuidanceSection: View {
+    @Environment(AppState.self) private var state
+    let reader: FilingReaderModel
+    let company: String
+
+    var body: some View {
+        let track = GuidanceTrack.build(reader.guidance)
+        VStack(alignment: .leading, spacing: 14) {
+            SectionCard(title: "Management guidance",
+                        subtitle: "Claude reads the last six quarterly results releases and records what was reported and guided. The comparisons below are worked out from those figures, not by Claude.") {
+                HStack {
+                    Button {
+                        reader.loadGuidance(state: state, company: company, extract: true)
+                    } label: {
+                        Label(reader.guidance.isEmpty ? "Read results releases with Claude"
+                              : reader.guidancePending > 0 ? "Read \(reader.guidancePending) newer release\(reader.guidancePending == 1 ? "" : "s")" : "Check for a newer release",
+                              systemImage: "sparkles")
+                    }
+                    .disabled(!state.hasAnthropicKey || reader.guidanceStatus != nil)
+                    if let s = reader.guidanceStatus {
+                        ProgressView().controlSize(.small)
+                        Text(s).font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                if !state.hasAnthropicKey { Text("Needs an Anthropic API key (Settings → Claude).").font(.caption).foregroundStyle(.secondary) }
+                if let e = reader.guidanceError { Label(e, systemImage: "exclamationmark.triangle").foregroundStyle(.orange) }
+                if let latest = track.latestSummary, !latest.isEmpty { Text(latest).font(.callout) }
+            }
+            if !track.outcomes.isEmpty {
+                SectionCard(title: "Results against the company's own guidance") {
+                    ForEach(track.outcomes) { o in
+                        HStack {
+                            Text("\(o.label) · \(o.period)").font(.callout.weight(.medium))
+                            Spacer()
+                            Text("guided \(GuidanceTrack.range(o.low, o.high, unit: o.unit)), came in at \(GuidanceTrack.format(o.actual, unit: o.unit))")
+                                .font(.callout.monospacedDigit()).foregroundStyle(.secondary)
+                            Text(o.verdict.uppercased()).font(.caption.weight(.bold))
+                                .padding(.horizontal, 6).padding(.vertical, 2)
+                                .background(color(o.verdict).opacity(0.18), in: Capsule()).foregroundStyle(color(o.verdict))
+                        }
+                    }
+                }
+            }
+            if !track.revisions.isEmpty {
+                SectionCard(title: "How guidance moved", subtitle: "Each figure's range at every release that gave it, oldest first.") {
+                    ForEach(track.revisions) { r in
+                        HStack(alignment: .firstTextBaseline) {
+                            Text("\(r.label) · \(r.period)").font(.callout.weight(.medium)).frame(width: 260, alignment: .leading)
+                            Text(r.points.map { GuidanceTrack.range($0.low, $0.high, unit: r.unit) }.joined(separator: "  →  "))
+                                .font(.callout.monospacedDigit())
+                            Spacer()
+                            if let c = r.lastChange {
+                                Text(c).font(.caption.weight(.semibold)).foregroundStyle(c == "raised" ? Color.green : c == "lowered" ? Color.red : Color.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .textSelection(.enabled)
+        .task { reader.loadGuidance(state: state, company: company, extract: false) }
+    }
+
+    private func color(_ verdict: String) -> Color {
+        verdict == "above" ? .green : verdict == "below" ? .red : .blue
     }
 }

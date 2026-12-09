@@ -1,6 +1,7 @@
 import AppKit
 import AutoAnalystCore
 import Foundation
+import SwiftUI
 
 /// Screenshot mode, for CI and for checking the UI without clicking through it:
 ///
@@ -45,9 +46,21 @@ enum SnapshotRunner {
         }
         if let t = state.watchlist.first {
             scenes.append(("90-company-\(t.lowercased())", { state.selection = .search; state.openCompany(t) }))
+            for (i, mode) in ["Guidance", "Dependencies & obligations"].enumerated() {
+                scenes.append(("9\(i + 1)-company-\(slug(mode))", {
+                    state.selection = .search
+                    state.path = NavigationPath()
+                    state.companyTabRequest = "Filing reader"
+                    state.readerModeRequest = mode
+                    state.openCompany(t)
+                }))
+            }
         }
         var written: [String] = []
         for (name, show) in scenes {
+            // Company pages are long: a taller window shows the section below the price chart.
+            let tall = name.hasPrefix("9") && name != scenes.first(where: { $0.0.hasPrefix("90") })?.0
+            window.setFrame(NSRect(x: 0, y: 0, width: 1440, height: tall ? 2100 : 1000), display: true)
             show()
             try? await Task.sleep(nanoseconds: settle * 1_000_000_000)
             let file = out.appendingPathComponent(name + ".png")
@@ -161,5 +174,53 @@ enum SnapshotRunner {
         - Ten-year yields edged up; rate-sensitive names lagged.
         """, model: "sample")], to: StoreFiles.briefs)
         try? await store.save(Array(FollowedFund.suggestions.prefix(2)), to: StoreFiles.funds)
+        if let t = tickers.first { await seedFilingExtractions(t, store: store) }
+    }
+
+    /// Sample Claude extractions for the first company's results releases and annual reports.
+    static func seedFilingExtractions(_ t: String, store: JSONStore) async {
+        let filings = (try? await DemoProvider().filings(t, limit: 100)) ?? []
+        let releases = filings.filter(GuidanceReport.isResultsRelease).sorted { $0.filedAt < $1.filedAt }.suffix(3)
+        var guidance: [String: SavedGuidance] = [:]
+        let rev = { (p: String, v: Double) in GuidanceReport.Result(metric: "revenue", label: "Revenue", period: p, value: v, unit: "usd_millions") }
+        let guide = { (p: String, lo: Double, hi: Double, change: String) in
+            GuidanceReport.Guide(metric: "revenue", label: "Revenue", period: p, low: lo, high: hi, unit: "usd_millions", statedChange: change,
+                                 quote: "we now expect revenue of $\(Int(lo))–\(Int(hi)) million")
+        }
+        let margin = { (p: String, lo: Double, hi: Double) in
+            GuidanceReport.Guide(metric: "gross_margin", label: "Gross margin", period: p, low: lo, high: hi, unit: "percent", statedChange: "maintained", quote: "")
+        }
+        let samples: [GuidanceReport] = [
+            GuidanceReport(periodReported: "FY2026-Q1", summary: "Solid start; full-year outlook initiated.", results: [rev("FY2026-Q1", 2_410)],
+                           guidance: [guide("FY2026-Q2", 2_450, 2_550, "initiated"), guide("FY2026", 10_000, 10_400, "initiated"), margin("FY2026", 48, 50)]),
+            GuidanceReport(periodReported: "FY2026-Q2", summary: "Beat on revenue; full-year range raised.", results: [rev("FY2026-Q2", 2_590)],
+                           guidance: [guide("FY2026-Q3", 2_600, 2_700, "initiated"), guide("FY2026", 10_300, 10_600, "raised"), margin("FY2026", 48, 50)]),
+            GuidanceReport(periodReported: "FY2026-Q3", summary: "Revenue inside the range; margin pressure flagged, outlook trimmed.",
+                           results: [rev("FY2026-Q3", 2_640), GuidanceReport.Result(metric: "gross_margin", label: "Gross margin", period: "FY2026-Q3", value: 47.2, unit: "percent")],
+                           guidance: [guide("FY2026", 10_200, 10_400, "lowered"), margin("FY2026", 47, 48)]),
+        ]
+        for (f, report) in zip(releases, samples) {
+            guidance[f.accessionNumber] = SavedGuidance(ticker: t, filedAt: f.filedAt, report: report)
+        }
+        try? await store.save(guidance, to: StoreFiles.guidance)
+
+        let annual = filings.filter { $0.form.uppercased() == "10-K" }.sorted { $0.filedAt > $1.filedAt }.prefix(2)
+        var deps: [String: DependencyReport] = [:]
+        for (i, f) in annual.enumerated() {
+            deps[f.accessionNumber] = DependencyReport(
+                fiscalYear: i == 0 ? "FY2025" : "FY2024",
+                summary: i == 0 ? "Customer concentration rose: the largest customer is now 18% of revenue. Debt maturities are spread out; one patent case is pending."
+                    : "Moderate customer concentration; no material litigation.",
+                customers: [.init(name: "Northwind Retail", revenueSharePercent: i == 0 ? 18 : 14, detail: "Largest distribution partner",
+                                  quote: "Northwind accounted for \(i == 0 ? 18 : 14)% of net revenue")] +
+                    (i == 0 ? [.init(name: "Contoso Health", revenueSharePercent: -1, detail: "Multi-year supply agreement signed in 2025", quote: "a multi-year agreement with Contoso")] : []),
+                suppliers: [.init(name: "Fabrikam Foundry", dependency: "Sole source for the main processor", quote: "we rely on a single foundry")],
+                debtMaturities: [.init(year: 2026, amountMillions: 500, detail: "Term loan"), .init(year: 2028, amountMillions: 750, detail: "Senior notes"),
+                                 .init(year: 0, amountMillions: 1_200, detail: "Thereafter")],
+                lawsuits: i == 0 ? [.init(matter: "Patent infringement claim (Litware v. company)", status: "Discovery", exposure: "not estimable",
+                                          quote: "we intend to defend vigorously")] : [],
+                otherConcentrations: ["Most assembly at one facility in Penang"])
+        }
+        try? await store.save(deps, to: StoreFiles.dependencies)
     }
 }

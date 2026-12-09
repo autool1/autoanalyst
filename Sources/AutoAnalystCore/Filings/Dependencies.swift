@@ -10,6 +10,13 @@ public struct DependencyReport: Codable, Hashable, Sendable {
         public let revenueSharePercent: Double
         public let detail: String
         public let quote: String
+
+        public init(name: String, revenueSharePercent: Double, detail: String, quote: String) {
+            self.name = name
+            self.revenueSharePercent = revenueSharePercent
+            self.detail = detail
+            self.quote = quote
+        }
         public var share: Double? { revenueSharePercent >= 0 ? revenueSharePercent : nil }
     }
 
@@ -18,6 +25,12 @@ public struct DependencyReport: Codable, Hashable, Sendable {
         public let name: String
         public let dependency: String
         public let quote: String
+
+        public init(name: String, dependency: String, quote: String) {
+            self.name = name
+            self.dependency = dependency
+            self.quote = quote
+        }
     }
 
     public struct Maturity: Codable, Hashable, Sendable, Identifiable {
@@ -26,6 +39,12 @@ public struct DependencyReport: Codable, Hashable, Sendable {
         public let year: Int
         public let amountMillions: Double
         public let detail: String
+
+        public init(year: Int, amountMillions: Double, detail: String) {
+            self.year = year
+            self.amountMillions = amountMillions
+            self.detail = detail
+        }
     }
 
     public struct Lawsuit: Codable, Hashable, Sendable, Identifiable {
@@ -35,6 +54,13 @@ public struct DependencyReport: Codable, Hashable, Sendable {
         /// e.g. "up to $200M", "not estimable".
         public let exposure: String
         public let quote: String
+
+        public init(matter: String, status: String, exposure: String, quote: String) {
+            self.matter = matter
+            self.status = status
+            self.exposure = exposure
+            self.quote = quote
+        }
     }
 
     public let fiscalYear: String
@@ -44,6 +70,16 @@ public struct DependencyReport: Codable, Hashable, Sendable {
     public let debtMaturities: [Maturity]
     public let lawsuits: [Lawsuit]
     public let otherConcentrations: [String]
+
+    public init(fiscalYear: String, summary: String, customers: [Customer], suppliers: [Supplier], debtMaturities: [Maturity], lawsuits: [Lawsuit], otherConcentrations: [String]) {
+        self.fiscalYear = fiscalYear
+        self.summary = summary
+        self.customers = customers
+        self.suppliers = suppliers
+        self.debtMaturities = debtMaturities
+        self.lawsuits = lawsuits
+        self.otherConcentrations = otherConcentrations
+    }
 
     public var totalScheduledDebtMillions: Double { debtMaturities.reduce(0) { $0 + max($1.amountMillions, 0) } }
 

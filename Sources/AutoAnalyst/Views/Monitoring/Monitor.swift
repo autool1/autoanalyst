@@ -179,8 +179,10 @@ final class Monitor {
         defer { checkInRunning = false }
         let client = AnthropicClient(apiKey: app.secrets.get(.anthropic) ?? "", model: app.claudeModel, effort: "medium")
         for h in due {
+            let guidance = await GuidanceTrack.promptText(for: h.input.ticker, store: store)
             guard let checkIn = try? await CheckInEngine.review(h, client: client, market: app.market, filings: app.filings,
-                                                                note: "Automatic review (every \(checkInEveryDays) days)") else { continue }
+                                                                note: "Automatic review (every \(checkInEveryDays) days)",
+                                                                guidance: guidance) else { continue }
             guard let i = app.hypotheses.firstIndex(where: { $0.id == h.id }) else { continue }
             let previous = app.hypotheses[i].checkIns.last { $0.review != nil }?.review?.status
             app.hypotheses[i].checkIns.append(checkIn)

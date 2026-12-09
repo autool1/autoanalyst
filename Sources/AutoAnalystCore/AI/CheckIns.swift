@@ -146,7 +146,8 @@ public enum CheckInEngine {
     is too thin to judge, say so in the summary and keep the probabilities close to the original.
     """
 
-    public static func prompt(hypothesis h: SavedHypothesis, today: CompanyContext, progress: CheckInProgress?) -> String {
+    public static func prompt(hypothesis h: SavedHypothesis, today: CompanyContext, progress: CheckInProgress?,
+                              guidance: String? = nil) -> String {
         var s = "# Original hypothesis (\(DateFormats.ymd.string(from: h.createdAt)), horizon \(h.input.horizon.rawValue))\n"
         s += "Company: \(h.context.profile.name) (\(h.input.ticker)); price then: \(String(format: "%.2f", h.context.price))\n"
         if !h.input.thesis.isEmpty { s += "Thesis: \(h.input.thesis)\n" }
@@ -187,6 +188,7 @@ public enum CheckInEngine {
             s += "\nNew annual report since: FY\(latest.fiscalYear) revenue \(latest.revenue.map { String(format: "%.0fM", $0 / 1e6) } ?? "–"), net income \(latest.netIncome.map { String(format: "%.0fM", $0 / 1e6) } ?? "–")\n"
         }
         if !today.headlines.isEmpty { s += "\n## Recent headlines\n" + today.headlines.map { "- \($0)" }.joined(separator: "\n") + "\n" }
+        if let guidance, !guidance.isEmpty { s += "\n## Management guidance and how results compared with it\n" + guidance }
         s += "\nReview the hypothesis."
         return s
     }
@@ -197,13 +199,13 @@ public enum CheckInEngine {
 public extension CheckInEngine {
     /// Fetches today's data, asks Claude for a structured review and returns the check-in to append.
     static func review(_ h: SavedHypothesis, client: AnthropicClient, market: any MarketDataProvider,
-                       filings: any FilingsProvider, note: String = "") async throws -> CheckIn {
+                       filings: any FilingsProvider, note: String = "", guidance: String? = nil) async throws -> CheckIn {
         let today = try await CompanyContext.fetch(market: market, filings: filings, ticker: h.input.ticker,
                                                    includeAnalyst: false, newsDays: 60)
         let progress = CheckInProgress(hypothesis: h, price: today.price)
         var response: AnthropicClient.ClaudeResponse?
         for try await event in client.stream(system: systemPrompt,
-                                             messages: [.init(role: "user", content: prompt(hypothesis: h, today: today, progress: progress))],
+                                             messages: [.init(role: "user", content: prompt(hypothesis: h, today: today, progress: progress, guidance: guidance))],
                                              schema: CheckInReview.jsonSchema, maxTokens: 16_000) {
             if case .done(let r) = event { response = r }
         }

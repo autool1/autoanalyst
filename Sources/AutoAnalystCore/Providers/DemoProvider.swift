@@ -262,12 +262,19 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
                                                   ("SC 13G/A", nil, "Beneficial ownership >5%"), ("8-K", "7.01", "Regulation FD disclosure"),
                                                   ("10-K", nil, "Annual report"), ("DEF 14A", nil, "Proxy statement"),
                                                   ("10-K", nil, "Annual report (prior year)")]
-        return forms.enumerated().map { i, f in
+        var out = forms.enumerated().map { i, f in
             Filing(accessionNumber: "0000000000-26-\(String(format: "%06d", i))", form: f.0,
                    filedAt: Date().addingTimeInterval(Double(-i) * 86_400 * 18),
                    reportDate: f.0.hasPrefix("10-") ? DateFormats.ymd.string(from: Date().addingTimeInterval(Double(-i) * 86_400 * 18 - 35 * 86_400)) : nil,
                    description: f.2 + " (demo)", items: f.1, documentURL: nil, indexURL: nil)
         }
+        // Three earlier quarterly results releases, so guidance can be followed over time.
+        for q in 1...3 {
+            out.append(Filing(accessionNumber: "0000000000-26-\(String(format: "%06d", forms.count + q - 1))", form: "8-K",
+                              filedAt: Date().addingTimeInterval(Double(-q) * 86_400 * 91), reportDate: nil,
+                              description: "Results of operations (demo)", items: "2.02,9.01", documentURL: nil, indexURL: nil))
+        }
+        return out.sorted { $0.filedAt > $1.filedAt }
     }
 
     public func annualFinancials(_ ticker: String) async throws -> [AnnualFinancials] {

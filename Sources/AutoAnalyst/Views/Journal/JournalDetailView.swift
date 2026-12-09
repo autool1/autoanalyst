@@ -265,7 +265,9 @@ struct JournalDetailView: View {
         status = "Fetching today's data and asking Claude…"
         task = Task {
             do {
-                let checkIn = try await CheckInEngine.review(h, client: client, market: market, filings: filings, note: typedNote)
+                let guidance = await GuidanceTrack.promptText(for: h.input.ticker, store: JSONStore())
+                let checkIn = try await CheckInEngine.review(h, client: client, market: market, filings: filings, note: typedNote,
+                                                             guidance: guidance)
                 if let i = state.hypotheses.firstIndex(where: { $0.id == hypothesisID }) {
                     state.hypotheses[i].checkIns.append(checkIn)
                     state.saveHypotheses()

@@ -46,6 +46,12 @@ final class FilingReaderModel {
     var dependencyStatus: String?
     var dependencyError: String?
 
+    // Guidance (results releases, extracted by Claude, saved per filing)
+    var guidance: [SavedGuidance] = []
+    var guidanceStatus: String?
+    var guidanceError: String?
+    var guidancePending = 0
+
     private var loadTask: Task<Void, Never>?
     private var claudeTask: Task<Void, Never>?
 
@@ -277,6 +283,37 @@ final class FilingReaderModel {
                 dependencyReports = out.map { (filing: $0.0, report: $0.1) }
             } catch {
                 dependencyError = error.localizedDescription
+            }
+        }
+    }
+
+    /// Loads saved extractions of the latest results releases; with `extract`, asks Claude for the missing ones.
+    func loadGuidance(state: AppState, company: String, extract: Bool, releases: Int = 6) {
+        guard guidanceStatus == nil else { return }
+        let provider = state.filings, t = ticker, store = JSONStore()
+        let analyst = state.filingAnalyst()
+        guidanceError = nil
+        guidanceStatus = "Finding results releases…"
+        Task {
+            defer { guidanceStatus = nil }
+            do {
+                let filings = try await provider.filings(t, limit: 300).filter(GuidanceReport.isResultsRelease)
+                    .sorted { $0.filedAt > $1.filedAt }.prefix(releases)
+                var saved = await store.load([String: SavedGuidance].self, from: StoreFiles.guidance) ?? [:]
+                guidancePending = filings.filter { saved[$0.accessionNumber] == nil }.count
+                if extract {
+                    for (i, f) in filings.enumerated() where saved[f.accessionNumber] == nil {
+                        guidanceStatus = "Claude is reading the results release of \(DateFormats.ymd.string(from: f.filedAt)) (\(i + 1) of \(filings.count))…"
+                        let doc = try await provider.filingDocument(t, filing: f)
+                        let report = try await analyst.guidance(company: company, filing: f, document: doc)
+                        saved[f.accessionNumber] = SavedGuidance(ticker: t, filedAt: f.filedAt, report: report)
+                        try? await store.save(saved, to: StoreFiles.guidance)
+                        guidancePending -= 1
+                    }
+                }
+                guidance = saved.values.filter { $0.ticker == t }.sorted { $0.filedAt > $1.filedAt }
+            } catch {
+                guidanceError = error.localizedDescription
             }
         }
     }

@@ -522,3 +522,26 @@ final class UpdateInstallerTests: XCTestCase {
         XCTAssertNoThrow(try UpdateInstaller.run("/usr/bin/codesign", ["--verify", "--deep", "--strict", installed.path]))
     }
 }
+
+extension NetworkTests {
+    func testGuidanceExtractionSendsThePressReleaseAndDecodes() async throws {
+        let json = #"{"periodReported":"FY2026-Q3","summary":"Beat and raise.","results":[{"metric":"revenue","label":"Revenue","period":"FY2026-Q3","value":112,"unit":"usd_millions"}],"guidance":[{"metric":"revenue","label":"Revenue","period":"FY2026","low":420,"high":430,"unit":"usd_millions","statedChange":"raised","quote":"raising full-year revenue outlook"}]}"#
+        MockURLProtocol.route("api.anthropic.com/v1/messages", [Self.sse([
+            ["type": "message_start", "message": ["model": "claude-opus-5-5", "usage": ["input_tokens": 10]]],
+            ["type": "content_block_start", "index": 0, "content_block": ["type": "text", "text": ""]],
+            ["type": "content_block_delta", "index": 0, "delta": ["type": "text_delta", "text": json]],
+            ["type": "content_block_stop", "index": 0],
+            ["type": "message_delta", "delta": ["stop_reason": "end_turn"], "usage": ["output_tokens": 40]],
+            ["type": "message_stop"],
+        ])])
+        let doc = FilingDocument(sections: [FilingSection(key: "8-K", title: "8-K", text: "Cover page."),
+                                            FilingSection(key: "EX-99.1", title: "Press release", text: "Revenue was $112 million.")], sourceURLs: [])
+        let filing = Filing(accessionNumber: "a", form: "8-K", filedAt: Date(), reportDate: nil, description: nil, items: "2.02,9.01",
+                            documentURL: nil, indexURL: nil)
+        let r = try await FilingAnalyst(client: AnthropicClient(apiKey: "test", session: session)).guidance(company: "X Co", filing: filing, document: doc)
+        XCTAssertEqual(r.guidance.first?.midpoint, 425)
+        let sent = String(decoding: try XCTUnwrap(MockURLProtocol.recordedBodies("api.anthropic.com/v1/messages").first), as: UTF8.self)
+        XCTAssertTrue(sent.contains("Revenue was $112 million."))
+        XCTAssertFalse(sent.contains("Cover page."))            // only the press release when there is one
+    }
+}
