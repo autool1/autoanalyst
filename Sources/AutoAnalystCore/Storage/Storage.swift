@@ -106,6 +106,11 @@ public enum SecretKey: String, CaseIterable, Sendable, Identifiable {
     case fred = "fred-api-key"
     case tiingo = "tiingo-api-key"
     case anthropic = "anthropic-api-key"
+    // Alert delivery (all secret-ish: whoever has them can post to you).
+    case ntfyTopic = "ntfy-topic"
+    case telegramToken = "telegram-bot-token"
+    case discordWebhook = "discord-webhook-url"
+    case slackWebhook = "slack-webhook-url"
 
     public var id: String { rawValue }
 
@@ -115,6 +120,10 @@ public enum SecretKey: String, CaseIterable, Sendable, Identifiable {
         case .fred: return "FRED API key"
         case .tiingo: return "Tiingo API key (optional, price history)"
         case .anthropic: return "Anthropic API key"
+        case .ntfyTopic: return "ntfy topic"
+        case .telegramToken: return "Telegram bot token"
+        case .discordWebhook: return "Discord webhook URL"
+        case .slackWebhook: return "Slack webhook URL"
         }
     }
 
@@ -124,6 +133,10 @@ public enum SecretKey: String, CaseIterable, Sendable, Identifiable {
         case .fred: return URL(string: "https://fred.stlouisfed.org/docs/api/api_key.html")!
         case .tiingo: return URL(string: "https://www.tiingo.com/account/api/token")!
         case .anthropic: return URL(string: "https://platform.claude.com/settings/keys")!
+        case .ntfyTopic: return URL(string: "https://docs.ntfy.sh/")!
+        case .telegramToken: return URL(string: "https://core.telegram.org/bots/features#creating-a-new-bot")!
+        case .discordWebhook: return URL(string: "https://support.discord.com/hc/en-us/articles/228383668")!
+        case .slackWebhook: return URL(string: "https://api.slack.com/messaging/webhooks")!
         }
     }
 }

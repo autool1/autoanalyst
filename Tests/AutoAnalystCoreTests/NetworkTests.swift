@@ -567,3 +567,60 @@ extension NetworkTests {
         XCTAssertFalse(sent.contains("Lunch menu."))
     }
 }
+
+final class AlertDeliveryTests: XCTestCase {
+    let m = AlertMessage(title: "AAPL up 6.2% today", body: "Price 201.50.")
+    func json(_ r: URLRequest) -> [String: Any] { (try? JSONSerialization.jsonObject(with: r.httpBody ?? Data())) as? [String: Any] ?? [:] }
+
+    func testNtfyRequest() throws {
+        let r = try AlertDelivery.request(m, channel: .ntfy, secret: " my-secret topic ", server: "https://ntfy.example.com/")
+        XCTAssertEqual(r.url?.absoluteString, "https://ntfy.example.com/my-secret%20topic")
+        XCTAssertEqual(r.httpMethod, "POST")
+        XCTAssertEqual(r.value(forHTTPHeaderField: "Title"), "AAPL up 6.2% today")
+        XCTAssertEqual(String(decoding: r.httpBody ?? Data(), as: UTF8.self), "Price 201.50.")
+        let accented = try AlertDelivery.request(AlertMessage(title: "Zażółć: brief", body: "x"), channel: .ntfy, secret: "t")
+        XCTAssertEqual(accented.value(forHTTPHeaderField: "Title"), "=?UTF-8?B?" + Data("Zażółć: brief".utf8).base64EncodedString() + "?=")
+    }
+
+    func testTelegramDiscordSlackRequests() throws {
+        let t = try AlertDelivery.request(m, channel: .telegram, secret: "123:ABC", chatID: "42")
+        XCTAssertEqual(t.url?.absoluteString, "https://api.telegram.org/bot123:ABC/sendMessage")
+        XCTAssertEqual(json(t)["chat_id"] as? String, "42")
+        XCTAssertEqual(json(t)["text"] as? String, "AAPL up 6.2% today\n\nPrice 201.50.")
+        XCTAssertThrowsError(try AlertDelivery.request(m, channel: .telegram, secret: "123:ABC", chatID: " "))
+
+        let d = try AlertDelivery.request(m, channel: .discord, secret: "https://discord.com/api/webhooks/1/x")
+        XCTAssertEqual(json(d)["content"] as? String, "**AAPL up 6.2% today**\nPrice 201.50.")
+        let s = try AlertDelivery.request(m, channel: .slack, secret: "https://hooks.slack.com/services/T/B/X")
+        XCTAssertEqual(json(s)["text"] as? String, "*AAPL up 6.2% today*\nPrice 201.50.")
+        XCTAssertThrowsError(try AlertDelivery.request(m, channel: .slack, secret: "http://insecure.example.com/hook"))
+        XCTAssertThrowsError(try AlertDelivery.request(m, channel: .discord, secret: "   "))
+    }
+
+    func testLongMessagesAreTrimmedToEachServicesLimit() throws {
+        let long = AlertMessage(title: "Brief", body: String(repeating: "x", count: 10_000))
+        let d = try AlertDelivery.request(long, channel: .discord, secret: "https://discord.com/api/webhooks/1/x")
+        XCTAssertLessThanOrEqual((json(d)["content"] as? String ?? "").count, 2_000)
+        let n = try AlertDelivery.request(long, channel: .ntfy, secret: "t")
+        XCTAssertLessThanOrEqual(n.httpBody?.count ?? 0, 4_096)
+        XCTAssertTrue(String(decoding: n.httpBody ?? Data(), as: UTF8.self).hasSuffix("…"))
+    }
+
+    func testSendPostsAndReportsServerErrors() async throws {
+        MockURLProtocol.reset()
+        defer { MockURLProtocol.reset() }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [MockURLProtocol.self]
+        let session = URLSession(configuration: config)
+        MockURLProtocol.route("ntfy.test/ok", [NetworkTests.json("{}")])
+        MockURLProtocol.route("ntfy.test/bad", [NetworkTests.json("{\"error\":\"limit\"}", status: 429)])
+        try await AlertDelivery(session: session).send(m, channel: .ntfy, secret: "ok", server: "https://ntfy.test")
+        XCTAssertEqual(MockURLProtocol.recordedBodies("ntfy.test/ok").first.map { String(decoding: $0, as: UTF8.self) }, "Price 201.50.")
+        do {
+            try await AlertDelivery(session: session).send(m, channel: .ntfy, secret: "bad", server: "https://ntfy.test")
+            XCTFail("expected an error")
+        } catch let e as ProviderError {
+            if case .http(let status, _) = e { XCTAssertEqual(status, 429) } else { XCTFail("\(e)") }
+        }
+    }
+}

@@ -133,6 +133,7 @@ final class Monitor {
         if !newEvents.isEmpty {
             events.insert(contentsOf: newEvents, at: 0)
             notify(newEvents)
+            deliver(newEvents, app: app)
         }
         lastRun = Date()
         save()
@@ -152,6 +153,19 @@ final class Monitor {
             }
         }
         if changed { app.saveHypotheses() }
+    }
+
+    /// Phone / chat delivery settings.
+    let channels = PhoneChannels()
+
+    /// Sends new alerts to the phone/chat channels that are turned on (at most ten per check).
+    private func deliver(_ events: [AlertEvent], app: AppState) {
+        guard channels.anyEnabled, !SnapshotMode.isActive else { return }
+        let secrets = app.secrets, channels = self.channels
+        let messages = events.prefix(10).map { AlertMessage(title: $0.title, body: $0.body) }
+        Task {
+            for m in messages { await channels.sendToAll(m, secrets: secrets) }
+        }
     }
 
     private func notify(_ events: [AlertEvent]) {
@@ -198,6 +212,7 @@ final class Monitor {
                                        body: checkIn.review?.summary ?? h.title)
                 events.insert(event, at: 0)
                 notify([event])
+                deliver([event], app: app)
             }
         }
         save()
@@ -251,6 +266,10 @@ final class Monitor {
             let brief = DailyBrief(markdown: r.text, model: r.model)
             briefs.insert(brief, at: 0)
             save()
+            if channels.includeBrief, channels.anyEnabled {
+                let secrets = app.secrets, channels = self.channels
+                Task { await channels.sendToAll(AlertMessage(title: "Daily brief", body: MarkdownPreview.plain(r.text, limit: 3_500)), secrets: secrets) }
+            }
             if Self.canNotify, notificationsEnabled {
                 let content = UNMutableNotificationContent()
                 content.title = "Your daily brief is ready"
@@ -275,5 +294,39 @@ final class Monitor {
 
     nonisolated static func attempt<T>(_ work: @escaping @Sendable () async throws -> T) async -> T? {
         try? await work()
+    }
+}
+
+/// Which phone/chat channels are on, plus their non-secret settings (secrets live in the Keychain).
+@MainActor
+@Observable
+final class PhoneChannels {
+    private var enabled: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "alertChannels") ?? []) {
+        didSet { UserDefaults.standard.set(Array(enabled).sorted(), forKey: "alertChannels") }
+    }
+    var includeBrief: Bool = UserDefaults.standard.object(forKey: "alertChannelsBrief") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(includeBrief, forKey: "alertChannelsBrief") }
+    }
+    var ntfyServer: String = UserDefaults.standard.string(forKey: "ntfyServer") ?? "https://ntfy.sh" {
+        didSet { UserDefaults.standard.set(ntfyServer, forKey: "ntfyServer") }
+    }
+    var telegramChatID: String = UserDefaults.standard.string(forKey: "telegramChatID") ?? "" {
+        didSet { UserDefaults.standard.set(telegramChatID, forKey: "telegramChatID") }
+    }
+
+    var anyEnabled: Bool { !enabled.isEmpty }
+    func isEnabled(_ c: AlertChannel) -> Bool { enabled.contains(c.rawValue) }
+    func setEnabled(_ c: AlertChannel, _ on: Bool) { if on { enabled.insert(c.rawValue) } else { enabled.remove(c.rawValue) } }
+
+    func send(_ m: AlertMessage, via c: AlertChannel, secrets: any SecretsStore) async throws {
+        try await AlertDelivery().send(m, channel: c, secret: secrets.get(c.secretKey) ?? "", chatID: telegramChatID,
+                                       server: ntfyServer.isEmpty ? "https://ntfy.sh" : ntfyServer)
+    }
+
+    /// Sends to every enabled channel; a failing channel doesn't stop the others.
+    func sendToAll(_ m: AlertMessage, secrets: any SecretsStore) async {
+        for c in AlertChannel.allCases where isEnabled(c) {
+            try? await send(m, via: c, secrets: secrets)
+        }
     }
 }

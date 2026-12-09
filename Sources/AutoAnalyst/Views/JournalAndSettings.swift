@@ -111,8 +111,10 @@ struct SettingsView: View {
                 .tabItem { Label("Data sources", systemImage: "externaldrive.connected.to.line.below") }
             ClaudeSettings()
                 .tabItem { Label("Claude", systemImage: "wand.and.stars") }
+            PhoneAlertsSettings()
+                .tabItem { Label("Phone alerts", systemImage: "iphone.radiowaves.left.and.right") }
         }
-        .frame(width: 560, height: 470)
+        .frame(width: 600, height: 520)
     }
 }
 
@@ -266,6 +268,7 @@ struct SecretField: View {
         case .fred: return await KeyValidator.fred(value)
         case .tiingo: return await KeyValidator.tiingo(value)
         case .anthropic: return await KeyValidator.anthropic(value)
+        case .ntfyTopic, .telegramToken, .discordWebhook, .slackWebhook: return .ok("Saved. Use Send test to check it.")
         }
     }
 }
@@ -383,6 +386,75 @@ struct UpdatesSection: View {
         } footer: {
             Text("Updates come from GitHub Releases. Each download is checked against its published SHA-256 and its signature before it replaces the app.")
                 .font(.caption).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Where alerts (and optionally the daily brief) are sent besides this Mac.
+@MainActor
+struct PhoneAlertsSettings: View {
+    @Environment(AppState.self) private var state
+    @State private var secrets: [AlertChannel: String] = [:]
+    @State private var results: [AlertChannel: String] = [:]
+    @State private var testing: AlertChannel?
+
+    var body: some View {
+        let channels = state.monitor.channels
+        Form {
+            Section {
+                Text("Every alert is also sent to the channels turned on here, so you see them away from the Mac. Checks still run only while AutoAnalyst is open (the menu-bar icon is enough).")
+                    .font(.caption).foregroundStyle(.secondary)
+                Toggle("Also send the daily brief", isOn: Binding(get: { channels.includeBrief }, set: { channels.includeBrief = $0 }))
+            }
+            ForEach(AlertChannel.allCases) { c in
+                Section {
+                    Toggle("Send alerts with \(c.rawValue)", isOn: Binding(get: { channels.isEnabled(c) }, set: { channels.setEnabled(c, $0) }))
+                    if c == .ntfy {
+                        TextField("Server", text: Binding(get: { channels.ntfyServer }, set: { channels.ntfyServer = $0 }))
+                    }
+                    SecureField(c.secretKey.label, text: Binding(get: { secrets[c] ?? "" }, set: { secrets[c] = $0 }))
+                        .onSubmit { save(c) }
+                    if c == .telegram {
+                        TextField("Chat ID", text: Binding(get: { channels.telegramChatID }, set: { channels.telegramChatID = $0 }))
+                    }
+                    HStack {
+                        Button("Save") { save(c) }
+                        Button("Send test") { test(c) }.disabled(testing != nil || (secrets[c] ?? "").isEmpty)
+                        if testing == c { ProgressView().controlSize(.small) }
+                        if let r = results[c] { Text(r).font(.caption).foregroundStyle(r.hasPrefix("Sent") ? Color.green : Color.orange) }
+                    }
+                } header: {
+                    Text(c.rawValue)
+                } footer: {
+                    Text(c.setupHelp).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+        }
+        .formStyle(.grouped)
+        .onAppear {
+            for c in AlertChannel.allCases { secrets[c] = state.secrets.get(c.secretKey) ?? "" }
+        }
+    }
+
+    private func save(_ c: AlertChannel) {
+        let v = (secrets[c] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        state.secrets.set(c.secretKey, v.isEmpty ? nil : v)
+        results[c] = "Saved."
+    }
+
+    private func test(_ c: AlertChannel) {
+        save(c)
+        testing = c
+        let message = AlertMessage(title: "AutoAnalyst test", body: "Alerts will arrive here. You can turn this off in Settings → Phone alerts.")
+        let monitor = state.monitor, secrets = state.secrets
+        Task {
+            defer { testing = nil }
+            do {
+                try await monitor.channels.send(message, via: c, secrets: secrets)
+                results[c] = "Sent. Check your phone."
+            } catch {
+                results[c] = error.localizedDescription
+            }
         }
     }
 }
