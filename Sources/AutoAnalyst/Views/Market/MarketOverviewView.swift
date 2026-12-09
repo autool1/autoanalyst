@@ -6,6 +6,9 @@ import SwiftUI
 struct MarketOverviewView: View {
     @Environment(AppState.self) private var state
     @State private var metric: ParameterID = .return13W
+    @State private var mapSector: String?
+    @State private var mapX: ParameterID = .revenueGrowth3Y
+    @State private var mapY: ParameterID = .evToSales
 
     var body: some View {
         ScrollView {
@@ -18,6 +21,7 @@ struct MarketOverviewView: View {
                     breadthCard
                     heatmapCard
                     moversCard
+                    relativeValueCard
                     insiderBuyingCard
                 }
             }
@@ -86,6 +90,78 @@ struct MarketOverviewView: View {
                 }
             }
         }
+    }
+
+    private struct MapLine: Identifiable {
+        let id = UUID()
+        let x: Double
+        let y: Double
+    }
+
+    /// A valuation multiple against a fundamental within a sector, with the fitted line.
+    @ViewBuilder private var relativeValueCard: some View {
+        let sectors = Array(Set(state.universe.compactMap(\.sector))).sorted()
+        let result = RelativeValue.map(state.universe, sector: mapSector, x: mapX, y: mapY)
+        SectionCard(title: "Relative value map",
+                    subtitle: "Each dot is a company; the line is what its peers' pattern predicts. Below the line = cheaper than peers with similar fundamentals. Log scale.") {
+            HStack {
+                Picker("Sector", selection: $mapSector) {
+                    Text("All sectors").tag(String?.none)
+                    ForEach(sectors, id: \.self) { Text($0).tag(Optional($0)) }
+                }
+                .frame(maxWidth: 240)
+                Picker("Valuation", selection: $mapY) { ForEach(RelativeValue.yChoices, id: \.self) { Text($0.definition.name).tag($0) } }
+                    .frame(maxWidth: 220)
+                Picker("against", selection: $mapX) { ForEach(RelativeValue.xChoices, id: \.self) { Text($0.definition.name).tag($0) } }
+                    .frame(maxWidth: 260)
+            }
+            if let (fit, points) = result, points.count >= 5 {
+                let xs = points.map(\.x).sorted()
+                let lo = xs[Int(Double(xs.count - 1) * 0.05)], hi = xs[Int(Double(xs.count - 1) * 0.95)]
+                let line = stride(from: lo, through: hi, by: max((hi - lo) / 40, 1e-9)).map { MapLine(x: $0, y: fit.fitted($0)) }
+                let ys = points.map(\.y).sorted()
+                let yLo = max(ys[Int(Double(ys.count - 1) * 0.02)] * 0.8, 0.01), yHi = ys[Int(Double(ys.count - 1) * 0.98)] * 1.25
+                Chart {
+                    ForEach(points) { p in
+                        PointMark(x: .value(mapX.definition.name, min(max(p.x, lo), hi)), y: .value(mapY.definition.name, min(max(p.y, yLo), yHi)))
+                            .foregroundStyle(p.gapPercent < 0 ? Color.green.opacity(0.8) : Color.red.opacity(0.7))
+                            .symbolSize(30)
+                    }
+                    ForEach(line) { l in
+                        LineMark(x: .value(mapX.definition.name, l.x), y: .value("Fit", l.y))
+                            .foregroundStyle(Color.secondary)
+                            .lineStyle(StrokeStyle(lineWidth: 1.5, dash: [5, 3]))
+                    }
+                }
+                .chartYScale(domain: yLo...yHi, type: .log)
+                .chartXAxisLabel(mapX.definition.name)
+                .chartYAxisLabel(mapY.definition.name)
+                .frame(height: 280)
+                Text(String(format: "%d companies · the line explains %.0f%% of the spread in log %@.", fit.count, fit.rSquared * 100, mapY.definition.name))
+                    .font(.caption).foregroundStyle(.secondary)
+                HStack(alignment: .top, spacing: 24) {
+                    gapList("Furthest below the line", points.sorted { $0.gapPercent < $1.gapPercent }.prefix(6))
+                    gapList("Furthest above the line", points.sorted { $0.gapPercent > $1.gapPercent }.prefix(6))
+                }
+            } else {
+                Text("Not enough companies with both figures here. Pick another sector or metric.").font(.callout).foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func gapList(_ title: String, _ points: ArraySlice<RelativeValue.Point>) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text(title).font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+            ForEach(Array(points)) { p in
+                HStack {
+                    Button(p.ticker) { state.openCompany(p.ticker) }.buttonStyle(.link).font(.callout.monospaced())
+                    Text(p.name).font(.callout).lineLimit(1)
+                    Spacer()
+                    Text(String(format: "%+.0f%%", p.gapPercent)).font(.callout.monospacedDigit()).foregroundStyle(p.gapPercent < 0 ? Color.green : Color.red)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity)
     }
 
     /// Companies where several insiders bought on the open market recently (from the Form 4 sync).

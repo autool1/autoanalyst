@@ -251,7 +251,7 @@ struct AddCriterionMenu: View {
                 Menu(group.rawValue) {
                     ForEach(ParameterRegistry.all.filter { $0.group == group }) { def in
                         if def.source.isScreenableNow {
-                            Button(def.source == .edgar || def.source.isFromSync ? "\(def.name) (SEC data)" : def.name) { add(def.id) }
+                            Button(Self.label(def)) { add(def.id) }
                                 .disabled(existing.contains(def.id))
                         } else {
                             Button("\(def.name) (\(Self.lockReason(def.source)))") {}.disabled(true)
@@ -263,6 +263,16 @@ struct AddCriterionMenu: View {
             Label("Add parameter", systemImage: "plus")
         }
         .fixedSize()
+    }
+
+    /// Menu label, naming where computed parameters come from.
+    static func label(_ def: ParameterDefinition) -> String {
+        switch def.source {
+        case .edgar, .thirteenF, .form4: return "\(def.name) (SEC data)"
+        case .finra: return "\(def.name) (FINRA)"
+        case .peers: return "\(def.name) (vs peers)"
+        default: return def.name
+        }
     }
 
     static func lockReason(_ s: ParameterSource) -> String {

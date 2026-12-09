@@ -122,6 +122,10 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
 
     /// A ready-made screening universe from the demo companies.
     public static func universe() -> [UniverseEntry] {
+        RelativeValue.annotate(rawUniverse())
+    }
+
+    static func rawUniverse() -> [UniverseEntry] {
         companies.map { c in
             var values = ParameterRegistry.normalize(finnhubMetrics: c.raw, price: c.price)
             let years = financials(for: c)

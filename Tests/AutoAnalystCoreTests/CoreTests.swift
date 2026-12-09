@@ -2506,3 +2506,59 @@ final class ResearchReportTests: XCTestCase {
         XCTAssertTrue(md.contains("- [S1] [10-K](https://sec.gov/a)\n- [S2] Universe"))
     }
 }
+
+final class RelativeValueTests: XCTestCase {
+    func testRegressionsRecoverExactRelationships() throws {
+        let xs = [1.0, 2, 3, 4, 5], ys = xs.map { 2 + 0.5 * $0 }
+        let f = try XCTUnwrap(RelativeValue.ols(xs, ys))
+        XCTAssertEqual(f.intercept, 2, accuracy: 1e-9); XCTAssertEqual(f.slope, 0.5, accuracy: 1e-9); XCTAssertEqual(f.r2, 1, accuracy: 1e-9)
+        let x1 = [1.0, 2, 3, 4, 5, 6], x2 = [3.0, 1, 4, 1, 5, 9]
+        let y = zip(x1, x2).map { 1 + 2 * $0.0 - 0.5 * $0.1 }
+        let b = try XCTUnwrap(RelativeValue.ols2(x1, x2, y))
+        XCTAssertEqual(b.b0, 1, accuracy: 1e-9); XCTAssertEqual(b.b1, 2, accuracy: 1e-9); XCTAssertEqual(b.b2, -0.5, accuracy: 1e-9)
+        XCTAssertNil(RelativeValue.ols([1, 1, 1], [1, 2, 3]))                 // no spread in x
+    }
+
+    /// Sector peers on an exact curve EV/Sales = exp(0.05·growth + 0.02·margin), plus one cheap and one rich company.
+    func universe(sector: String = "Tech", count: Int = 20) -> [UniverseEntry] {
+        var u: [UniverseEntry] = (0..<count).map { i in
+            let g = Double(i % 10) * 2, m = Double((i * 7) % 13) * 3
+            return UniverseEntry(ticker: "\(sector)\(i)", name: "\(sector) \(i)", sector: sector,
+                                 values: ["revenueGrowth3Y": g, "operatingMargin": m, "evToSales": exp(0.05 * g + 0.02 * m)])
+        }
+        u.append(UniverseEntry(ticker: "CHEAP", name: "Cheap", sector: sector, values: ["revenueGrowth3Y": 10, "operatingMargin": 20, "evToSales": exp(0.5 + 0.4) * 0.5]))
+        u.append(UniverseEntry(ticker: "RICH", name: "Rich", sector: sector, values: ["revenueGrowth3Y": 10, "operatingMargin": 20, "evToSales": exp(0.5 + 0.4) * 2]))
+        return u
+    }
+
+    func testAnnotateFindsCheapAndRichAgainstSectorPeers() throws {
+        let out = RelativeValue.annotate(universe())
+        let gap = { (t: String) in out.first { $0.ticker == t }?.values[ParameterID.relativeValueGap.rawValue] }
+        XCTAssertLessThan(try XCTUnwrap(gap("CHEAP")), -35)
+        XCTAssertGreaterThan(try XCTUnwrap(gap("RICH")), 60)
+        XCTAssertEqual(try XCTUnwrap(gap("Tech3")), 0, accuracy: 15)          // on the curve
+        // A company missing a figure gets no value; re-annotating replaces old values.
+        var u = universe()
+        u.append(UniverseEntry(ticker: "NOMARGIN", name: "N", sector: "Tech", values: ["revenueGrowth3Y": 5, "evToSales": 2, "relativeValueGap": 99]))
+        XCTAssertNil(RelativeValue.annotate(u).first { $0.ticker == "NOMARGIN" }?.values["relativeValueGap"])
+    }
+
+    func testSmallSectorsUseTheWholeUniverse() {
+        var u = universe(sector: "Tech", count: 20)
+        u.append(UniverseEntry(ticker: "LONE", name: "Lone", sector: "Tiny", values: ["revenueGrowth3Y": 4, "operatingMargin": 9, "evToSales": exp(0.2 + 0.18)]))
+        let lone = RelativeValue.annotate(u).first { $0.ticker == "LONE" }?.values["relativeValueGap"]
+        XCTAssertNotNil(lone)
+        XCTAssertEqual(lone ?? 0, 0, accuracy: 20)
+    }
+
+    func testMapAndParameter() throws {
+        let (fit, points) = try XCTUnwrap(RelativeValue.map(universe(), sector: "Tech", x: .revenueGrowth3Y, y: .evToSales))
+        XCTAssertEqual(points.count, 22)
+        XCTAssertGreaterThan(fit.slope, 0)
+        XCTAssertNil(RelativeValue.map(universe(), sector: "Nope", x: .revenueGrowth3Y, y: .evToSales))
+        let def = ParameterID.relativeValueGap.definition
+        XCTAssertTrue(def.source.isScreenableNow)
+        XCTAssertEqual(def.higherIsBetter, false)
+        XCTAssertGreaterThan(RelativeValue.annotate(DemoProvider.universe()).filter { $0.values["relativeValueGap"] != nil }.count, 100)
+    }
+}

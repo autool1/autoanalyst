@@ -77,7 +77,7 @@ enum SnapshotRunner {
             if capture(window.attachedSheet ?? window, to: file) { written.append(file.lastPathComponent) }
             // Long pages: also the whole scrolled content (the window can't be taller than the screen).
             let full = out.appendingPathComponent(name + "-full.png")
-            if tall, captureScrollContent(window, to: full) { written.append(full.lastPathComponent) }
+            if window.attachedSheet == nil, captureScrollContent(window, to: full) { written.append(full.lastPathComponent) }
         }
         print("snapshots: \(scenes.count) screens, \(written.count) images in \(out.path)")
         fflush(stdout)

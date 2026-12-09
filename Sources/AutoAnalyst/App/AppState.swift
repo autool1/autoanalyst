@@ -140,7 +140,16 @@ final class AppState {
         selection = .compare
         path = NavigationPath()
     }
-    var universe: [UniverseEntry] = []
+    /// The screening universe. Peer-relative values (value vs fundamentals) are recomputed whenever it changes.
+    var universe: [UniverseEntry] = [] {
+        didSet {
+            guard !annotatingUniverse else { return }
+            annotatingUniverse = true
+            universe = RelativeValue.annotate(universe)
+            annotatingUniverse = false
+        }
+    }
+    @ObservationIgnored private var annotatingUniverse = false
     var syncProgress: SyncProgress?
     var syncError: String?
     private var syncTask: Task<Void, Never>?
