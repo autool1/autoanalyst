@@ -99,10 +99,26 @@ if [[ -n "${AUTOANALYST_SIGN_P12_BASE64:-}" && -n "${AUTOANALYST_SIGN_P12_PASSWO
   security unlock-keychain -p "$KC_PW" "$KC"
   security import "$SIGN_DIR/cert.p12" -k "$KC" -P "$AUTOANALYST_SIGN_P12_PASSWORD" -T /usr/bin/codesign >/dev/null
   security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PW" "$KC" >/dev/null
-  echo "▸ Signing with the AutoAnalyst certificate"
-  codesign --force --deep --sign "${AUTOANALYST_SIGN_IDENTITY:-AutoAnalyst Self-Signed}" --keychain "$KC" "$APP"
+  # On CI, older macOS versions only find identities in keychains on the search list: add it there
+  # for the signing (and put the list back after). Locally the user's keychain list is left alone.
+  OLD_KEYCHAINS=()
+  if [[ "${CI:-}" == "true" ]]; then
+    while IFS= read -r k; do OLD_KEYCHAINS+=("$(echo "$k" | sed 's/^ *"//; s/"$//')"); done < <(security list-keychains -d user)
+    security list-keychains -d user -s "$KC" ${OLD_KEYCHAINS[@]+"${OLD_KEYCHAINS[@]}"}
+  fi
+  # Sign by SHA-1 fingerprint: lookup by name skips the untrusted (self-signed) identity on some macOS versions.
+  IDENTITY="$(security find-identity -p codesigning "$KC" | awk -v name="\"${AUTOANALYST_SIGN_IDENTITY:-AutoAnalyst Self-Signed}\"" 'index($0, name) {print $2; exit}')"
+  if [[ -z "$IDENTITY" ]]; then
+    security find-identity -p codesigning "$KC" >&2 || true
+    echo "No signing identity in the certificate." >&2
+    exit 1
+  fi
+  echo "▸ Signing with the AutoAnalyst certificate ($IDENTITY)"
+  codesign --force --deep --sign "$IDENTITY" --keychain "$KC" "$APP"
+  if [[ "${CI:-}" == "true" ]]; then security list-keychains -d user -s ${OLD_KEYCHAINS[@]+"${OLD_KEYCHAINS[@]}"}; fi
   security delete-keychain "$KC"
   rm -rf "$SIGN_DIR"
+  codesign -d -r- "$APP" 2>&1 | grep -q "certificate root" || { echo "Signed, but not with the certificate." >&2; exit 1; }
 else
   echo "▸ Signing (ad hoc)"
   codesign --force --deep --sign - "$APP" >/dev/null
