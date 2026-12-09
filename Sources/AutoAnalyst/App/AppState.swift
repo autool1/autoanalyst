@@ -565,6 +565,8 @@ final class AppState {
     /// Section to open on the next company page (CompanyView.Tab raw value) and filing reader mode.
     var companyTabRequest: String?
     var readerModeRequest: String?
+    /// Ticker whose research report sheet should open (used by snapshots).
+    var reportRequest: String?
 
     /// Runs an `autoanalyst://` link (from Shortcuts, Spotlight or another app).
     func handle(_ link: AppLink) {

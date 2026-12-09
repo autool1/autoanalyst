@@ -89,6 +89,8 @@ public enum StoreFiles {
     public static let proxies = "proxies.json"
     /// Claude's special-situation summaries, by accession number.
     public static let situationSummaries = "situation-summaries.json"
+    /// Saved research reports (SavedResearchReport), newest first.
+    public static let researchReports = "research-reports.json"
     public static let notes = "notes.json"
     public static let alerts = "alerts.json"
     public static let alertState = "alert-state.json"

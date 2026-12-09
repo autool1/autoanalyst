@@ -2461,3 +2461,48 @@ final class SpecialSituationsTests: XCTestCase {
         XCTAssertNil(old.seenSituations)
     }
 }
+
+final class ResearchReportTests: XCTestCase {
+    func testQuestionAsksForSectionsCitationsAndNoAdvice() {
+        let q = ResearchReportBrief.question(company: "Aster Systems", ticker: "ASTS0", savedResearch: "SAVED")
+        for section in ["## Summary", "## Valuation", "## Ownership and insiders", "## Risks", "## What would change the view"] {
+            XCTAssertTrue(q.contains(section), section)
+        }
+        XCTAssertTrue(q.contains("[S#]"))
+        XCTAssertTrue(q.contains("No buy, sell or hold call"))
+        XCTAssertTrue(q.hasSuffix("SAVED"))
+        XCTAssertFalse(ResearchReportBrief.question(company: "A", ticker: "A", savedResearch: "").contains("saved research on this company"))
+    }
+
+    func testSavedResearchCombinesExtractionsNotesAndHypotheses() {
+        let deps = DependencyReport(fiscalYear: "FY2025", summary: "Concentrated.", customers: [.init(name: "Northwind", revenueSharePercent: 18, detail: "", quote: "")],
+                                    suppliers: [.init(name: "Fabrikam", dependency: "sole foundry", quote: "")],
+                                    debtMaturities: [.init(year: 2027, amountMillions: 500, detail: "")], lawsuits: [], otherConcentrations: [])
+        let proxy = ProxyReport(fiscalYear: "FY2025", summary: "Pay up.",
+                                ceo: .init(name: "CEO", totalPay: 18.4, priorTotalPay: 12.9, salary: 1, bonus: 0, stockAwards: 13, optionAwards: 0, nonEquityIncentive: 2, other: 0),
+                                payRatio: 200, payVersusPerformance: [], board: .init(directors: 10, independent: 9, ceoIsChair: true, leadIndependentDirector: false),
+                                ownership: .init(directorsAndOfficersPercent: 6.4, asOf: "", majorHolders: []), relatedParties: [], sayOnPaySupport: -1, shareholderProposals: [])
+        var h = JournalAndReportTests.makeSample(created: Date(timeIntervalSince1970: 1_700_000_000))
+        h.killCriteria = [KillCriterion(metric: "grossMargin", comparison: .below, threshold: 40)]
+        let s = ResearchReportBrief.savedResearch(dependencies: deps, guidance: nil, proxy: proxy, notes: "Watch pricing.", hypotheses: [h])
+        XCTAssertTrue(s.contains("Customer: Northwind (18% of revenue)"))
+        XCTAssertTrue(s.contains("Supplier: Fabrikam: sole foundry"))
+        XCTAssertTrue(s.contains("Scheduled debt repayments: $500M"))
+        XCTAssertTrue(s.contains("CEO pay $18.4M (+43% on the prior year)"))
+        XCTAssertTrue(s.contains("Directors and officers own 6.4%"))
+        XCTAssertTrue(s.contains("The CEO also chairs the board, with no lead independent director."))
+        XCTAssertTrue(s.contains("Watch pricing."))
+        XCTAssertTrue(s.contains("Kill criterion: \(ParameterID.grossMargin.definition.name) falls below 40.0%"))
+        XCTAssertEqual(ResearchReportBrief.savedResearch(dependencies: nil, guidance: nil, proxy: nil, notes: nil, hypotheses: []), "")
+    }
+
+    func testMarkdownLinksCitationsAndListsSources() {
+        let md = ResearchReportBrief.markdown(title: "X report", body: "Revenue grew [S1]; cheap vs peers [S2].",
+                                              sources: [AgentSource(number: 1, label: "10-K", url: URL(string: "https://sec.gov/a")),
+                                                        AgentSource(number: 2, label: "Universe", url: nil)],
+                                              model: "claude", date: DateFormats.ymd.date(from: "2026-12-09")!)
+        XCTAssertTrue(md.hasPrefix("# X report\n\n_2026-12-09 · written by claude"))
+        XCTAssertTrue(md.contains("Revenue grew [[S1]](https://sec.gov/a); cheap vs peers [S2]."))
+        XCTAssertTrue(md.contains("- [S1] [10-K](https://sec.gov/a)\n- [S2] Universe"))
+    }
+}

@@ -56,21 +56,33 @@ enum SnapshotRunner {
                 }))
             }
         }
+        if let t = state.watchlist.first {
+            // Last: it leaves a sheet open.
+            scenes.append(("99-research-report", {
+                state.selection = .search
+                state.path = NavigationPath()
+                state.reportRequest = t
+                state.openCompany(t)
+            }))
+        }
         var written: [String] = []
         for (name, show) in scenes {
             // Company pages are long: a taller window shows the section below the price chart.
-            let tall = name.hasPrefix("9") && name != scenes.first(where: { $0.0.hasPrefix("90") })?.0
+            let tall = name.hasPrefix("9") && name != scenes.first(where: { $0.0.hasPrefix("90") })?.0 && name != "99-research-report"
             window.setFrame(NSRect(x: 0, y: 0, width: 1440, height: tall ? 2100 : 1000), display: true)
             show()
             try? await Task.sleep(nanoseconds: settle * 1_000_000_000)
             let file = out.appendingPathComponent(name + ".png")
-            if capture(window, to: file) { written.append(file.lastPathComponent) }
+            // A sheet is its own window: capture it when one is showing.
+            if capture(window.attachedSheet ?? window, to: file) { written.append(file.lastPathComponent) }
             // Long pages: also the whole scrolled content (the window can't be taller than the screen).
             let full = out.appendingPathComponent(name + "-full.png")
             if tall, captureScrollContent(window, to: full) { written.append(full.lastPathComponent) }
         }
-        print("snapshots: wrote \(written.count) of \(scenes.count) screens to \(out.path)")
-        NSApplication.shared.terminate(nil)
+        print("snapshots: \(scenes.count) screens, \(written.count) images in \(out.path)")
+        fflush(stdout)
+        // Exit directly: an open sheet would block a normal quit, and there's nothing to save.
+        exit(0)
     }
 
     static func slug(_ s: String) -> String {
@@ -194,7 +206,30 @@ enum SnapshotRunner {
         - Ten-year yields edged up; rate-sensitive names lagged.
         """, model: "sample")], to: StoreFiles.briefs)
         try? await store.save(Array(FollowedFund.suggestions.prefix(2)), to: StoreFiles.funds)
-        if let t = tickers.first { await seedFilingExtractions(t, store: store) }
+        if let t = tickers.first {
+            await seedFilingExtractions(t, store: store)
+            let name = universe.first { $0.ticker == t }?.name ?? t
+            try? await store.save([SavedResearchReport(ticker: t, date: daysAgo(1), markdown: ResearchReportBrief.markdown(
+                title: "\(name) (\(t)): research report",
+                body: """
+                ## Summary
+                - Revenue has grown about 9% a year for five years, with operating margin up from 21% to 25% [S1].
+                - The shares trade at 18× earnings against a sector median of 23× [S2], below their own five-year average [S1].
+                - The DCF implies roughly 7% annual free-cash-flow growth is priced in [S3].
+                - Customer concentration is rising: the largest customer is now 18% of revenue (saved annual-report extraction).
+
+                ## Valuation
+                At $27.52 the price implies about 7% FCF growth for five years [S3], close to the recent trend [S1].
+
+                ## Risks
+                - A single foundry supplies the main processor (saved annual-report extraction).
+                - Full-year revenue guidance was trimmed in the last release (saved guidance history).
+                """,
+                sources: [AgentSource(number: 1, label: "\(t): market data and metrics", url: nil),
+                          AgentSource(number: 2, label: "Your synced screening universe (144 companies)", url: nil),
+                          AgentSource(number: 3, label: "\(t): DCF calculated by AutoAnalyst from SEC cash flows", url: URL(string: "https://www.sec.gov"))],
+                model: "claude-opus-5-5", date: daysAgo(1)))], to: StoreFiles.researchReports)
+        }
     }
 
     /// Sample Claude extractions for the first company's results releases and annual reports.

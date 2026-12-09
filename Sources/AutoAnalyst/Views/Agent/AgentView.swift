@@ -169,7 +169,7 @@ private struct TurnView: View {
 }
 
 @MainActor
-private struct AgentChartView: View {
+struct AgentChartView: View {
     let chart: AgentChart
 
     var body: some View {
@@ -204,7 +204,7 @@ private struct AgentChartView: View {
 }
 
 @MainActor
-private struct SourcesList: View {
+struct SourcesList: View {
     let sources: [AgentSource]
     @State private var expanded = false
 

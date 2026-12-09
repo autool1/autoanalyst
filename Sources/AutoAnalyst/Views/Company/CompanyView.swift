@@ -9,6 +9,7 @@ struct CompanyView: View {
     @State private var tab: Tab = .overview
     @State private var showDebate = false
     @State private var showNotes = false
+    @State private var showReport = false
 
     enum Tab: String, CaseIterable, Identifiable {
         case overview = "Overview", financials = "Financials", valuation = "Valuation", analysts = "Analysts", news = "News"
@@ -92,6 +93,12 @@ struct CompanyView: View {
                     Label("Bull vs bear", systemImage: "person.2.wave.2")
                 }
                 .help("Two Claude analysts debate this company")
+                Button {
+                    showReport = true
+                } label: {
+                    Label("Research report", systemImage: "doc.richtext")
+                }
+                .help("Claude writes a full research report on this company, with sources")
                 if !state.universe.contains(where: { $0.ticker == model.ticker }) {
                     Button {
                         guard let p = model.profile.value, let m = model.metrics.value else { return }
@@ -126,6 +133,11 @@ struct CompanyView: View {
             if case .idle = model.profile { await model.loadAll(state) }
         }
         .sheet(isPresented: $showDebate) { DebateSheet(ticker: model.ticker) }
+        .sheet(isPresented: $showReport) {
+            ResearchReportSheet(model: ResearchReportModel(ticker: model.ticker), company: model.profile.value?.name ?? model.ticker)
+        }
+        .onChange(of: state.reportRequest) { _, t in if t == model.ticker { state.reportRequest = nil; showReport = true } }
+        .onAppear { if state.reportRequest == model.ticker { state.reportRequest = nil; showReport = true } }
         .inspector(isPresented: $showNotes) {
             NoteEditor(ticker: model.ticker, company: model)
                 .inspectorColumnWidth(min: 280, ideal: 360, max: 520)
