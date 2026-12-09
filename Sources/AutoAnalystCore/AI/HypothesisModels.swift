@@ -267,6 +267,19 @@ public struct Scenario: Codable, Hashable, Sendable, Identifiable {
     public let valuationMultiple: Double
     public let multipleType: String
     public let narrative: String
+
+    public init(name: String, probability: Double, priceTarget: Double, revenueCAGR: Double, operatingMargin: Double, eps: Double,
+                valuationMultiple: Double, multipleType: String, narrative: String) {
+        self.name = name
+        self.probability = probability
+        self.priceTarget = priceTarget
+        self.revenueCAGR = revenueCAGR
+        self.operatingMargin = operatingMargin
+        self.eps = eps
+        self.valuationMultiple = valuationMultiple
+        self.multipleType = multipleType
+        self.narrative = narrative
+    }
 }
 
 public struct Sensitivity: Codable, Hashable, Sendable, Identifiable {
@@ -292,6 +305,24 @@ public struct Projection: Codable, Hashable, Sendable {
     /// "low", "medium" or "high".
     public let confidence: String
     public let confidenceRationale: String
+
+    public init(summary: String, currentPrice: Double, horizonMonths: Int, scenarios: [Scenario], expectedPrice: Double,
+                sensitivities: [Sensitivity], keyDrivers: [String], risks: [String], invalidationSignals: [String],
+                signposts: [String], dataGaps: [String], confidence: String, confidenceRationale: String) {
+        self.summary = summary
+        self.currentPrice = currentPrice
+        self.horizonMonths = horizonMonths
+        self.scenarios = scenarios
+        self.expectedPrice = expectedPrice
+        self.sensitivities = sensitivities
+        self.keyDrivers = keyDrivers
+        self.risks = risks
+        self.invalidationSignals = invalidationSignals
+        self.signposts = signposts
+        self.dataGaps = dataGaps
+        self.confidence = confidence
+        self.confidenceRationale = confidenceRationale
+    }
 
     public func scenario(_ name: String) -> Scenario? { scenarios.first { $0.name.lowercased() == name } }
 

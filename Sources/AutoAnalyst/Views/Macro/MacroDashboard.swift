@@ -206,7 +206,7 @@ struct MacroDashboardView: View {
                 LineMark(x: .value("Date", DateFormats.ymd.date(from: o.date) ?? Date()), y: .value(p.title, o.value))
                     .foregroundStyle(Color.accentColor)
             }
-            .chartYScale(domain: .automatic(includesZero: false))
+            .chartYScale(domain: ChartDomain.padded(p.points.map(\.value), minimumSpan: 0.5))
             .chartXAxis { AxisMarks(values: .stride(by: .year)) { _ in AxisGridLine(); AxisValueLabel(format: .dateTime.year(.twoDigits)) } }
             .frame(height: 110)
             if let last = p.points.last { Text("as of \(last.date)").font(.caption2).foregroundStyle(.tertiary) }

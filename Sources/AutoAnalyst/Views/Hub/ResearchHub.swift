@@ -106,7 +106,7 @@ struct ResearchHubView: View {
                         Spacer()
                         if model.loading { ProgressView().controlSize(.small); Text(model.progress).font(.caption) }
                     }
-                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12)], spacing: 12) {
+                    LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12, alignment: .top)], spacing: 12) {
                         ForEach(rows) { row in card(row) }
                     }
                 }
@@ -172,7 +172,7 @@ struct ResearchHubView: View {
             }
             .font(.callout)
             if let note = state.notes[row.ticker], !note.isEmpty {
-                Text(note.replacingOccurrences(of: "\n", with: " ").prefix(140)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                Text(MarkdownPreview.plain(note, limit: 140)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
             }
             HStack {
                 Button("Filings & risk changes") { state.openCompany(row.ticker) }.buttonStyle(.link).font(.caption)

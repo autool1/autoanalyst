@@ -196,6 +196,8 @@ enum Fmt {
     static func price(_ v: Double?, currency: String? = "USD") -> String {
         guard let v else { return "–" }
         let f = NumberFormatter()
+        // Same number style as the rest of the app ("$27.52", not "27,52 USD" on a Polish Mac).
+        f.locale = Locale(identifier: "en_US")
         f.numberStyle = .currency
         f.currencyCode = currency ?? "USD"
         f.maximumFractionDigits = v < 10 ? 3 : 2
@@ -231,3 +233,15 @@ extension Color {
 }
 
 extension Loadable: Sendable where T: Sendable {}
+
+enum ChartDomain {
+    /// A y-axis range around `values` that is at least `minimumSpan` tall, so a nearly flat series
+    /// isn't stretched into a zigzag (and the axis doesn't fall back to scientific notation).
+    static func padded(_ values: [Double], minimumSpan: Double) -> ClosedRange<Double> {
+        guard let lo = values.min(), let hi = values.max(), lo.isFinite, hi.isFinite else { return 0...1 }
+        let span = max(hi - lo, minimumSpan)
+        let mid = (lo + hi) / 2
+        let pad = span * 0.08
+        return (mid - span / 2 - pad)...(mid + span / 2 + pad)
+    }
+}

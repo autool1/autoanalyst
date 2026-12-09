@@ -194,7 +194,7 @@ struct BriefView: View {
                 ForEach(monitor.briefs) { b in
                     VStack(alignment: .leading) {
                         Text(b.date.formatted(date: .complete, time: .omitted)).font(.callout.weight(.semibold))
-                        Text(b.markdown.replacingOccurrences(of: "#", with: "").prefix(90)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                        Text(MarkdownPreview.plain(b.markdown, limit: 90)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                     }
                     .tag(b.id)
                 }

@@ -5,6 +5,15 @@ import SwiftUI
 
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
+        if SnapshotMode.requested {
+            guard SnapshotMode.isActive else {
+                FileHandle.standardError.write(Data("--snapshots <folder> needs AUTOANALYST_DATA_DIR set to a separate data folder.\n".utf8))
+                exit(2)
+            }
+            // No Dock icon, no focus: the window stays invisible while screens are captured.
+            NSApplication.shared.setActivationPolicy(.accessory)
+            return
+        }
         // Needed when launched from `swift run` / an SPM executable so the app gets a Dock icon and focus.
         NSApplication.shared.setActivationPolicy(.regular)
         NSApplication.shared.activate(ignoringOtherApps: true)
@@ -25,6 +34,12 @@ struct AutoAnalystApp: App {
                 .environment(state)
                 .frame(minWidth: 1100, minHeight: 720)
                 .task {
+                    if SnapshotMode.isActive {
+                        await SnapshotRunner.seed()
+                        await state.load()
+                        await SnapshotRunner.run(state)
+                        return
+                    }
                     await state.load()
                     SpotlightIndexer.shared.schedule(state)
                     state.updater.start()

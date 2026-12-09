@@ -38,7 +38,7 @@ final class Updater {
     init(bundle: Bundle = .main) {
         let info = bundle.infoDictionary ?? [:]
         let isApp = bundle.bundleURL.pathExtension == "app"
-        channel = isApp ? (info["AAUpdateChannel"] as? String).flatMap(UpdateChannel.init(rawValue:)) : nil
+        channel = isApp && !SnapshotMode.isActive ? (info["AAUpdateChannel"] as? String).flatMap(UpdateChannel.init(rawValue:)) : nil
         repository = info["AAUpdateRepository"] as? String
         currentVersion = (info["CFBundleShortVersionString"] as? String).flatMap(AppVersion.init)
     }

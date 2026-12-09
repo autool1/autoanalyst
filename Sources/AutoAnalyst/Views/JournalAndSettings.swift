@@ -32,7 +32,7 @@ struct JournalView: View {
                                 }
                         }
                     }
-                    .frame(minWidth: 360, idealWidth: 440)
+                    .frame(minWidth: 360, idealWidth: 440, maxHeight: .infinity)
 
                     Group {
                         if let id = selectedID, let h = state.hypotheses.first(where: { $0.id == id }) {
@@ -42,7 +42,7 @@ struct JournalView: View {
                                                    description: Text("See how it is tracking, record check-ins and export a report."))
                         }
                     }
-                    .frame(minWidth: 480, maxWidth: .infinity)
+                    .frame(minWidth: 480, maxWidth: .infinity, maxHeight: .infinity)
                 }
             }
         }

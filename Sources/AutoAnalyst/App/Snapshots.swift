@@ -1,0 +1,165 @@
+import AppKit
+import AutoAnalystCore
+import Foundation
+
+/// Screenshot mode, for CI and for checking the UI without clicking through it:
+///
+///     AUTOANALYST_DATA_DIR=$(mktemp -d) AutoAnalyst.app/Contents/MacOS/AutoAnalyst --snapshots <folder>
+///
+/// Uses demo data seeded into the separate data folder, keeps API keys in memory (the Keychain is never
+/// touched), starts no monitor, updater or Spotlight indexing, renders every screen in an invisible
+/// window, writes one PNG per screen and quits. It refuses to run without AUTOANALYST_DATA_DIR, so it can
+/// never read or change real data.
+enum SnapshotMode {
+    static let requested = ProcessInfo.processInfo.arguments.contains("--snapshots")
+
+    static let outputDirectory: URL? = {
+        let args = ProcessInfo.processInfo.arguments
+        guard let i = args.firstIndex(of: "--snapshots"), i + 1 < args.count,
+              let data = ProcessInfo.processInfo.environment["AUTOANALYST_DATA_DIR"], !data.isEmpty else { return nil }
+        return URL(fileURLWithPath: args[i + 1], isDirectory: true)
+    }()
+
+    static var isActive: Bool { outputDirectory != nil }
+}
+
+@MainActor
+enum SnapshotRunner {
+    /// Seconds to let each screen load its (demo) data before capturing it.
+    static let settle: UInt64 = 3
+
+    static func run(_ state: AppState) async {
+        guard let out = SnapshotMode.outputDirectory else { return }
+        try? FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        guard let window = await mainWindow() else {
+            let found = NSApplication.shared.windows.map { "\($0.identifier?.rawValue ?? "-") '\($0.title)'" }.joined(separator: ", ")
+            FileHandle.standardError.write(Data("snapshots: no main window (windows: \(found))\n".utf8))
+            exit(1)
+        }
+        window.alphaValue = 0
+        window.ignoresMouseEvents = true
+        window.setFrame(NSRect(x: 0, y: 0, width: 1440, height: 1000), display: true)
+
+        var scenes: [(String, () -> Void)] = SidebarItem.allCases.enumerated().map { i, item in
+            (String(format: "%02d-%@", i + 1, slug(item.rawValue)), { state.selection = item })
+        }
+        if let t = state.watchlist.first {
+            scenes.append(("90-company-\(t.lowercased())", { state.selection = .search; state.openCompany(t) }))
+        }
+        var written: [String] = []
+        for (name, show) in scenes {
+            show()
+            try? await Task.sleep(nanoseconds: settle * 1_000_000_000)
+            let file = out.appendingPathComponent(name + ".png")
+            if capture(window, to: file) { written.append(file.lastPathComponent) }
+        }
+        print("snapshots: wrote \(written.count) of \(scenes.count) screens to \(out.path)")
+        NSApplication.shared.terminate(nil)
+    }
+
+    static func slug(_ s: String) -> String {
+        s.lowercased().map { $0.isLetter || $0.isNumber ? String($0) : "-" }.joined()
+    }
+
+    static func mainWindow() async -> NSWindow? {
+        for _ in 0..<50 {
+            // The WindowGroup("…", id: "main") window; SwiftUI titles it after the current screen.
+            if let w = NSApplication.shared.windows.first(where: { ($0.identifier?.rawValue ?? "").hasPrefix("main") && $0.contentView != nil }) {
+                return w
+            }
+            try? await Task.sleep(nanoseconds: 100_000_000)
+        }
+        return nil
+    }
+
+    /// Draws the window's view hierarchy (title bar and toolbar included) into a PNG.
+    static func capture(_ window: NSWindow, to url: URL) -> Bool {
+        guard let view = window.contentView?.superview ?? window.contentView else { return false }
+        view.layoutSubtreeIfNeeded()
+        guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return false }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        return (try? png.write(to: url)) != nil
+    }
+
+    // MARK: Sample data
+
+    /// Fills the (separate) data folder with a small, realistic-looking research setup.
+    static func seed() async {
+        let store = JSONStore()
+        let demo = DemoProvider()
+        let universe = DemoProvider.universe()
+        // One company from each of six sectors, so sector and factor charts have something to show.
+        var seen = Set<String>()
+        let tickers = Array(universe.filter { seen.insert($0.sector ?? "").inserted }.prefix(6).map(\.ticker))
+        let now = Date()
+        func daysAgo(_ d: Double) -> Date { now.addingTimeInterval(-d * 86_400) }
+        var prices: [String: Double] = [:]
+        for t in tickers { prices[t] = (try? await demo.quote(t))?.price ?? 50 }
+
+        try? await store.save(tickers, to: StoreFiles.watchlist)
+        if let t = tickers.first {
+            try? await store.save([t: "## Why I'm watching\n\nMargins have expanded three years running. Check whether pricing holds next quarter."],
+                                  to: StoreFiles.notes)
+        }
+
+        // Paper portfolio: four positions held ~200 days, one added 60 days ago.
+        var portfolio = PaperPortfolio(name: "Paper portfolio", cash: 5_000)
+        for (i, t) in tickers.prefix(4).enumerated() {
+            let p = prices[t] ?? 50
+            portfolio.positions.append(PaperPosition(ticker: t, shares: (Double(10 * (i + 1)) * 100 / p).rounded(), cost: p * [0.8, 1.1, 0.95, 1.2][i % 4],
+                                                     addedAt: daysAgo(200)))
+        }
+        portfolio.snapshots = PaperPortfolio.seed(positions: portfolio.positions, cash: portfolio.cash)
+        if tickers.count > 4 {
+            portfolio.positions.append(PaperPosition(ticker: tickers[4], shares: 25, cost: prices[tickers[4]], addedAt: daysAgo(60)))
+            portfolio.snapshots.append(HoldingsSnapshot(date: daysAgo(60), shares: portfolio.currentHoldings, cash: portfolio.cash))
+        }
+        try? await store.save(portfolio, to: StoreFiles.portfolio)
+
+        // Two hypotheses: one past its horizon (for the scorecard), one in progress with kill criteria.
+        func hypothesis(_ t: String, created: Date, months: Int, killCriteria: [KillCriterion]) -> SavedHypothesis {
+            let price = (prices[t] ?? 50) * 0.92
+            let s = { (n: String, p: Double, k: Double) in
+                Scenario(name: n, probability: p, priceTarget: price * k, revenueCAGR: 6, operatingMargin: 18, eps: price * k / 20,
+                         valuationMultiple: 20, multipleType: "P/E", narrative: "\(n.capitalized) case: margins \(k > 1 ? "expand" : "compress").")
+            }
+            let projection = Projection(summary: "Pricing power lets margins expand while volumes hold.", currentPrice: price, horizonMonths: months,
+                                        scenarios: [s("bear", 25, 0.8), s("base", 50, 1.15), s("bull", 25, 1.4)], expectedPrice: price * 1.125,
+                                        sensitivities: [], keyDrivers: ["Pricing", "Input costs"], risks: ["Competition"],
+                                        invalidationSignals: ["Gross margin falls"], signposts: ["Next quarter's margin"], dataGaps: [],
+                                        confidence: "medium", confidenceRationale: "Three years of history")
+            let entry = universe.first { $0.ticker == t }
+            let context = CompanyContext(profile: CompanyProfile(ticker: t, name: entry?.name ?? t, sector: entry?.sector), price: price,
+                                         asOf: created, metrics: entry?.values ?? [:], financials: [], headlines: [], analyst: nil)
+            return SavedHypothesis(title: "\(t): margins keep expanding", createdAt: created,
+                                   input: HypothesisInput(ticker: t, thesis: "Pricing power lets margins expand.", horizon: .oneYear),
+                                   context: context, projection: projection, conversation: [], model: "sample",
+                                   checkIns: [CheckIn(date: created.addingTimeInterval(90 * 86_400), price: price * 1.05, note: "Margins up again.")],
+                                   killCriteria: killCriteria)
+        }
+        var hypotheses: [SavedHypothesis] = []
+        if tickers.count > 1 {
+            hypotheses.append(hypothesis(tickers[1], created: daysAgo(60), months: 12, killCriteria: [
+                KillCriterion(metric: "grossMargin", comparison: .below, threshold: 30, note: "Pricing power gone"),
+                KillCriterion(metric: KillCriterion.priceKey, comparison: .below, threshold: (prices[tickers[1]] ?? 50) * 0.7),
+            ]))
+            hypotheses.append(hypothesis(tickers[0], created: daysAgo(400), months: 12, killCriteria: []))
+        }
+        try? await store.save(hypotheses, to: StoreFiles.hypotheses)
+
+        try? await store.save([
+            AlertEvent(date: daysAgo(0.1), ruleID: nil, ticker: tickers.first, title: "\(tickers.first ?? "") up 6.2% today", body: "Price \(String(format: "%.2f", prices[tickers.first ?? ""] ?? 0))."),
+            AlertEvent(date: daysAgo(1), ruleID: nil, ticker: tickers.last, title: "\(tickers.last ?? "") filed a 10-Q", body: "Quarterly report", read: true),
+        ], to: "alert-events.json")
+        try? await store.save([DailyBrief(date: daysAgo(0.2), markdown: """
+        ## Today
+        - **\(tickers.first ?? "")** rose 6% after raising its outlook; margins were the story.
+        - Two watchlist companies report this week.
+
+        ## Watch
+        - Ten-year yields edged up; rate-sensitive names lagged.
+        """, model: "sample")], to: StoreFiles.briefs)
+        try? await store.save(Array(FollowedFund.suggestions.prefix(2)), to: StoreFiles.funds)
+    }
+}

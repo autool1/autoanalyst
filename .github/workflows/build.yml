@@ -66,10 +66,25 @@ jobs:
           ditto -c -k --sequesterRsrc --keepParent build/AutoAnalyst.app "dist/$ASSET"
           (cd dist && shasum -a 256 "$ASSET" > "$ASSET.sha256" && cat "$ASSET.sha256")
 
+      - name: Screenshots (demo data)
+        # Renders every screen of the built app with demo data, to catch broken layouts.
+        continue-on-error: true
+        run: scripts/snapshots.sh dist/screenshots build/AutoAnalyst.app/Contents/MacOS/AutoAnalyst
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Screenshots-${{ steps.meta.outputs.version }}
+          path: dist/screenshots/
+          if-no-files-found: warn
+          retention-days: 14
+
       - uses: actions/upload-artifact@v4
         with:
           name: AutoAnalyst-${{ steps.meta.outputs.version }}
-          path: dist/
+          path: |
+            dist/${{ env.ASSET }}
+            dist/${{ env.ASSET }}.sha256
           retention-days: 14
 
       - name: Publish nightly

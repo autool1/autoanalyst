@@ -384,9 +384,18 @@ struct ResultsList: View {
     let profile: ThesisProfile
 
     var body: some View {
+        GeometryReader { geo in content(width: geo.size.width) }
+    }
+
+    /// Rank (28) + fit (90) + company (≥160) + padding take ~300 pt; each criterion column ~90.
+    static func criteriaColumns(width: CGFloat, available: Int) -> Int {
+        max(0, min(available, 5, Int((width - 300) / 90)))
+    }
+
+    private func content(width: CGFloat) -> some View {
         let results = Screener.run(profile, universe: state.universe, customMetrics: state.customMetrics)
-        let shownCriteria = Array(profile.criteria.prefix(5))
-        VStack(spacing: 0) {
+        let shownCriteria = Array(profile.criteria.prefix(Self.criteriaColumns(width: width, available: profile.criteria.count)))
+        return VStack(spacing: 0) {
             HStack {
                 Text("\(results.count) matches").font(.callout.weight(.semibold))
                 Text("of \(state.universe.count)").font(.callout).foregroundStyle(.secondary)
@@ -396,7 +405,7 @@ struct ResultsList: View {
 
             HStack(spacing: 8) {
                 Text("#").frame(width: 28, alignment: .trailing)
-                Text("Company").frame(maxWidth: .infinity, alignment: .leading)
+                Text("Company").frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
                 Text("Fit").frame(width: 90, alignment: .leading)
                 ForEach(shownCriteria) { c in
                     Text(c.parameter.definition.name).lineLimit(1).frame(width: 82, alignment: .trailing)
@@ -455,7 +464,7 @@ struct ResultRow: View {
                     .compactMap { $0 }.joined(separator: " · "))
                     .font(.caption).foregroundStyle(.secondary)
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(minWidth: 160, maxWidth: .infinity, alignment: .leading)
             FitBar(score: result.fitScore, coverage: result.coverage).frame(width: 90)
             ForEach(shownCriteria) { c in
                 let d = result.details.first { $0.parameter == c.parameter }

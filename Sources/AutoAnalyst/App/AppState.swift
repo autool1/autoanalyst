@@ -54,7 +54,8 @@ struct CompanyRoute: Hashable {
 @Observable
 final class AppState {
     // MARK: Services
-    let secrets: any SecretsStore = KeychainStore()
+    /// Screenshot runs keep keys in memory, so they never read (or prompt for) the Keychain.
+    let secrets: any SecretsStore = SnapshotMode.isActive ? MemorySecretsStore() : KeychainStore()
     let store = JSONStore()
 
     private(set) var market: any MarketDataProvider = DemoProvider()
@@ -127,7 +128,7 @@ final class AppState {
     /// User-defined formula metrics for the screener.
     var customMetrics: [CustomMetric] = []
     var showPalette = false
-    var showOnboarding = !UserDefaults.standard.bool(forKey: "onboarded")
+    var showOnboarding = !SnapshotMode.isActive && !UserDefaults.standard.bool(forKey: "onboarded")
 
     func addToComparison(_ ticker: String) {
         let t = ticker.uppercased()
@@ -180,7 +181,7 @@ final class AppState {
         let tiingoKey = secrets.get(.tiingo) ?? ""
         let cache = useResponseCache ? responseCache : nil
 
-        if forceDemo || finnhubKey.isEmpty {
+        if SnapshotMode.isActive || forceDemo || finnhubKey.isEmpty {
             let demo = DemoProvider()
             market = demo; prices = demo; filings = demo; earningsCalendar = demo; fundsProvider = demo; historicalFundamentals = demo; segmentProvider = demo
             isDemo = true
@@ -201,7 +202,7 @@ final class AppState {
             segmentProvider = edgar
             isDemo = false
         }
-        if forceDemo || fredKey.isEmpty {
+        if SnapshotMode.isActive || forceDemo || fredKey.isEmpty {
             macro = DemoProvider()
             macroCalendar = DemoProvider()
             macroIsDemo = true
@@ -245,7 +246,7 @@ final class AppState {
         await fundsModel.load()
         await portfolioModel.load()
         await monitor.load()
-        monitor.start(self)
+        if !SnapshotMode.isActive { monitor.start(self) }
     }
 
     /// Demo mode uses the built-in fictional universe; live mode loads the last synced universe from disk.

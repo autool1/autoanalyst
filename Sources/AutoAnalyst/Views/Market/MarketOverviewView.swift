@@ -52,31 +52,38 @@ struct MarketOverviewView: View {
                 ForEach(MarketOverview.heatMetrics, id: \.self) { Text($0.definition.name).tag($0) }
             }
             .frame(maxWidth: 320)
-            Chart(cells) { c in
-                RectangleMark(x: .value("Size", c.bucket.rawValue), y: .value("Sector", c.sector))
-                    .foregroundStyle(by: .value(metric.definition.name, higherIsGreen ? c.median : -c.median))
-                    .annotation(position: .overlay) {
-                        Text(metric.definition.unit.format(c.median)).font(.caption2.monospacedDigit())
+            // A plain grid rather than Swift Charts: RectangleMark cells rendered as thin bars on macOS 27.
+            let values = cells.map { higherIsGreen ? $0.median : -$0.median }
+            let lo = values.min() ?? 0, hi = values.max() ?? 1
+            Grid(horizontalSpacing: 4, verticalSpacing: 4) {
+                GridRow {
+                    Text("")
+                    ForEach(SizeBucket.allCases) { b in
+                        Text(b.rawValue).font(.caption).foregroundStyle(.secondary).frame(maxWidth: .infinity)
                     }
-            }
-            .chartXScale(domain: SizeBucket.allCases.map(\.rawValue))
-            .chartYScale(domain: sectors)
-            .chartForegroundStyleScale(range: Gradient(colors: [.red, Color(white: 0.92), .green]))
-            .chartLegend(.hidden)
-            .chartOverlay { proxy in
-                GeometryReader { geo in
-                    Rectangle().fill(.clear).contentShape(Rectangle())
-                        .onTapGesture { location in
-                            guard let plot = proxy.plotFrame else { return }
-                            let origin = geo[plot].origin
-                            let p = CGPoint(x: location.x - origin.x, y: location.y - origin.y)
-                            if let size: String = proxy.value(atX: p.x), let sector: String = proxy.value(atY: p.y) {
-                                openScreen(sector: sector, bucket: SizeBucket(rawValue: size))
+                }
+                ForEach(sectors, id: \.self) { sector in
+                    GridRow {
+                        Text(sector).font(.caption).frame(width: 130, alignment: .leading)
+                        ForEach(SizeBucket.allCases) { b in
+                            if let c = cells.first(where: { $0.sector == sector && $0.bucket == b }) {
+                                Button { openScreen(sector: sector, bucket: b) } label: {
+                                    Text(metric.definition.unit.format(c.median))
+                                        .font(.caption.monospacedDigit()).foregroundStyle(.black)
+                                        .frame(maxWidth: .infinity, minHeight: 24)
+                                        .background(Self.heatColor(higherIsGreen ? c.median : -c.median, lo: lo, hi: hi),
+                                                    in: RoundedRectangle(cornerRadius: 4))
+                                }
+                                .buttonStyle(.plain)
+                                .help("\(c.count) companies · click to screen \(sector), \(b.rawValue)")
+                            } else {
+                                Color.secondary.opacity(0.06).frame(maxWidth: .infinity, minHeight: 24)
+                                    .clipShape(RoundedRectangle(cornerRadius: 4))
                             }
                         }
+                    }
                 }
             }
-            .frame(height: max(220, CGFloat(sectors.count) * 26))
         }
     }
 
@@ -104,6 +111,14 @@ struct MarketOverviewView: View {
     }
 
     /// Opens a new thesis profile filtered to the sector and size bucket.
+    /// Red (worst) through light grey to green (best) across the cells shown.
+    static func heatColor(_ v: Double, lo: Double, hi: Double) -> Color {
+        let t = hi > lo ? min(max((v - lo) / (hi - lo), 0), 1) : 0.5
+        let grey = (r: 0.88, g: 0.88, b: 0.88), red = (r: 0.93, g: 0.38, b: 0.36), green = (r: 0.40, g: 0.80, b: 0.45)
+        let (a, b, k) = t < 0.5 ? (red, grey, t * 2) : (grey, green, (t - 0.5) * 2)
+        return Color(red: a.r + (b.r - a.r) * k, green: a.g + (b.g - a.g) * k, blue: a.b + (b.b - a.b) * k)
+    }
+
     private func openScreen(sector: String, bucket: SizeBucket?) {
         var profile = ThesisProfile(name: "\(sector) · \(bucket?.rawValue ?? "all sizes")")
         profile.filters.sectors = [sector]

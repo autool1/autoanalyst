@@ -66,6 +66,8 @@ swift run AutoAnalyst
 
 Releases are built by GitHub Actions ([`build.yml`](.github/workflows/build.yml)): every push to `main` runs the tests, builds a universal app and updates the rolling **nightly** pre-release; `scripts/release.sh` tags the current `main` commit (`v0.1.<commit count>`) and the workflow publishes it as the latest stable release, which the install command and the in-app updater pick up.
 
+`scripts/snapshots.sh` renders every screen with demo data to `build/snapshots/` (a throwaway data folder and in-memory keys, so your own data and Keychain are never touched); CI does the same on every build and attaches the images to the workflow run.
+
 Run the tests with:
 
 ```bash

@@ -17,6 +17,10 @@ public actor JSONStore {
     }
 
     public static var configuredDirectory: URL {
+        // A separate folder for screenshot runs and tests, so they never touch real data.
+        if let path = ProcessInfo.processInfo.environment["AUTOANALYST_DATA_DIR"], !path.isEmpty {
+            return URL(fileURLWithPath: path, isDirectory: true)
+        }
         if let path = UserDefaults.standard.string(forKey: customFolderKey), !path.isEmpty {
             return URL(fileURLWithPath: path, isDirectory: true)
         }

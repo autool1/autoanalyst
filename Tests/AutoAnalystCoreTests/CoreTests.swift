@@ -2113,3 +2113,21 @@ final class AppLinkTests: XCTestCase {
         }
     }
 }
+
+final class MarkdownPreviewTests: XCTestCase {
+    func testStripsMarkdownIntoOneLine() {
+        let md = """
+        ## Why I'm watching
+
+        - **Margins** expanded three years running.
+        * Check [the 10-Q](https://sec.gov/x) for `pricing`.
+        1. Next: _guidance_
+        > Quote
+        """
+        XCTAssertEqual(MarkdownPreview.plain(md),
+                       "Why I'm watching · Margins expanded three years running. · Check the 10-Q for pricing. · Next: guidance · Quote")
+        XCTAssertEqual(MarkdownPreview.plain("snake_case_name stays"), "snake_case_name stays")
+        XCTAssertEqual(MarkdownPreview.plain("abcdefghij", limit: 5), "abcde…")
+        XCTAssertEqual(MarkdownPreview.plain(""), "")
+    }
+}

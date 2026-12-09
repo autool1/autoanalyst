@@ -14,7 +14,7 @@ final class SpotlightIndexer {
     /// Re-indexes a moment after the last change (edits come in bursts).
     func schedule(_ state: AppState) {
         // Spotlight needs a real app bundle; `swift run` has none.
-        guard Bundle.main.bundleIdentifier != nil, Bundle.main.bundleURL.pathExtension == "app" else { return }
+        guard !SnapshotMode.isActive, Bundle.main.bundleIdentifier != nil, Bundle.main.bundleURL.pathExtension == "app" else { return }
         pending?.cancel()
         let items = Self.items(watchlist: state.watchlist, universe: state.universe, hypotheses: state.hypotheses, notes: state.notes)
         pending = Task {

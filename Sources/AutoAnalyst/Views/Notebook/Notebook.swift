@@ -103,7 +103,7 @@ struct NotebookView: View {
                     ForEach(tickers, id: \.self) { t in
                         VStack(alignment: .leading, spacing: 2) {
                             Text(t).font(.callout.monospaced().weight(.semibold))
-                            Text((state.notes[t] ?? "").replacingOccurrences(of: "\n", with: " ").prefix(80)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
+                            Text(MarkdownPreview.plain(state.notes[t] ?? "", limit: 80)).font(.caption).foregroundStyle(.secondary).lineLimit(2)
                         }
                         .tag(t)
                     }

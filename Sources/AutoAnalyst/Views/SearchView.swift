@@ -130,14 +130,15 @@ struct WatchlistView: View {
                 ContentUnavailableView("No companies yet", systemImage: "star",
                                        description: Text("Use the star on a company page to add it here."))
             } else {
-                Table(state.watchlist.map(WatchRow.init)) {
+                // Quotes live in the rows: a Table doesn't redraw cells for state outside them.
+                Table(state.watchlist.map { WatchRow(ticker: $0, quote: quotes[$0]) }) {
                     TableColumn("Ticker") { r in
                         Button(r.ticker) { state.openCompany(r.ticker) }.buttonStyle(.link)
                     }.width(80)
-                    TableColumn("Price") { r in Text(Fmt.price(quotes[r.ticker]?.price)).monospacedDigit() }
+                    TableColumn("Price") { r in Text(Fmt.price(r.quote?.price)).monospacedDigit() }
                     TableColumn("Change") { r in
-                        Text(Fmt.percent(quotes[r.ticker]?.percentChange))
-                            .foregroundStyle(Color.change(quotes[r.ticker]?.percentChange)).monospacedDigit()
+                        Text(Fmt.percent(r.quote?.percentChange))
+                            .foregroundStyle(Color.change(r.quote?.percentChange)).monospacedDigit()
                     }
                     TableColumn("") { r in
                         HStack(spacing: 8) {
@@ -177,6 +178,7 @@ struct WatchlistView: View {
 
     struct WatchRow: Identifiable {
         let ticker: String
+        let quote: Quote?
         var id: String { ticker }
     }
 }
