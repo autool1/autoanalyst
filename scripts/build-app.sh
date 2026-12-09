@@ -86,8 +86,27 @@ else
   echo "  (iconutil not found; the app will use the generic icon)"
 fi
 
-echo "▸ Signing (ad hoc)"
-codesign --force --deep --sign - "$APP" >/dev/null
+# With the AutoAnalyst certificate (CI: base64 .p12 + password from repository secrets) every build has
+# the same signing identity, so macOS keeps "Always Allow" for the app's Keychain items across updates.
+# Without it the app is signed ad hoc, which works but changes identity with every build.
+if [[ -n "${AUTOANALYST_SIGN_P12_BASE64:-}" && -n "${AUTOANALYST_SIGN_P12_PASSWORD:-}" ]]; then
+  SIGN_DIR="$(mktemp -d)"
+  KC="$SIGN_DIR/signing.keychain-db"
+  KC_PW="$(openssl rand -hex 16)"
+  printf '%s' "$AUTOANALYST_SIGN_P12_BASE64" | base64 --decode > "$SIGN_DIR/cert.p12"
+  security create-keychain -p "$KC_PW" "$KC"
+  security set-keychain-settings -lut 3600 "$KC"
+  security unlock-keychain -p "$KC_PW" "$KC"
+  security import "$SIGN_DIR/cert.p12" -k "$KC" -P "$AUTOANALYST_SIGN_P12_PASSWORD" -T /usr/bin/codesign >/dev/null
+  security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$KC_PW" "$KC" >/dev/null
+  echo "▸ Signing with the AutoAnalyst certificate"
+  codesign --force --deep --sign "${AUTOANALYST_SIGN_IDENTITY:-AutoAnalyst Self-Signed}" --keychain "$KC" "$APP"
+  security delete-keychain "$KC"
+  rm -rf "$SIGN_DIR"
+else
+  echo "▸ Signing (ad hoc)"
+  codesign --force --deep --sign - "$APP" >/dev/null
+fi
 
 if [[ $INSTALL == 1 ]]; then
   echo "▸ Installing to /Applications"

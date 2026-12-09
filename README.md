@@ -43,7 +43,7 @@ This downloads the latest release (one build for Apple silicon and Intel Macs, m
 
 Options: `… | bash -s -- --nightly` installs the rolling nightly build of `main`; `… | bash -s -- --version v0.1.62` installs a specific release; `AUTOANALYST_DIR=~/Applications` installs elsewhere; `AUTOANALYST_NO_LAUNCH=1` skips opening it (set these before `bash`, e.g. `… | AUTOANALYST_NO_LAUNCH=1 bash`).
 
-The app is signed ad hoc, not notarized by Apple. The installer clears the quarantine flag so it opens normally. If you download the zip from [Releases](../../releases/latest) in a browser instead, right-click `AutoAnalyst.app` → **Open** the first time. Because each build has a new ad-hoc signature, macOS may ask once after an update whether AutoAnalyst may use its saved keys: choose **Always Allow**.
+The app is signed ad hoc, not notarized by Apple. The installer clears the quarantine flag so it opens normally. If you download the zip from [Releases](../../releases/latest) in a browser instead, right-click `AutoAnalyst.app` → **Open** the first time. Releases are signed with AutoAnalyst's own (self-signed) certificate when the repository has it configured (`SIGNING_P12_BASE64` and `SIGNING_P12_PASSWORD` secrets), so every update has the same identity: macOS remembers *Always Allow* for the saved keys, and the in-app updater only accepts updates signed with that same certificate. Without it, builds are signed ad hoc and macOS may ask about the saved keys after each update.
 
 ## Build and run
 

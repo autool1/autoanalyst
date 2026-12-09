@@ -55,6 +55,10 @@ jobs:
           AUTOANALYST_VERSION: ${{ steps.meta.outputs.version }}
           AUTOANALYST_UPDATE_CHANNEL: ${{ steps.meta.outputs.channel }}
           AUTOANALYST_REPOSITORY: ${{ github.repository }}
+          # The AutoAnalyst signing certificate (repository secrets; when they're missing, e.g. for pull
+          # requests from forks, the build is signed ad hoc).
+          AUTOANALYST_SIGN_P12_BASE64: ${{ secrets.SIGNING_P12_BASE64 }}
+          AUTOANALYST_SIGN_P12_PASSWORD: ${{ secrets.SIGNING_P12_PASSWORD }}
         run: |
           scripts/build-app.sh --universal
           lipo -archs build/AutoAnalyst.app/Contents/MacOS/AutoAnalyst

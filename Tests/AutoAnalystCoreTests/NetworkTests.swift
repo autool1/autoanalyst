@@ -624,3 +624,31 @@ final class AlertDeliveryTests: XCTestCase {
         }
     }
 }
+
+extension UpdateInstallerTests {
+    func testDesignatedRequirementParsingAndCertificateCheck() throws {
+        let out = "Executable=/A.app/Contents/MacOS/A\ndesignated => identifier \"app.autoanalyst.AutoAnalyst\" and certificate root = H\"4b6c\"\n"
+        XCTAssertEqual(UpdateInstaller.parseDesignatedRequirement(out), "identifier \"app.autoanalyst.AutoAnalyst\" and certificate root = H\"4b6c\"")
+        XCTAssertNil(UpdateInstaller.parseDesignatedRequirement("Executable=/x"))
+        XCTAssertTrue(UpdateInstaller.isCertificateRequirement("identifier \"x\" and certificate root = H\"1\""))
+        XCTAssertFalse(UpdateInstaller.isCertificateRequirement("cdhash H\"abc\""))
+        XCTAssertFalse(UpdateInstaller.isCertificateRequirement(nil))
+
+        // An ad-hoc signed bundle has a cdhash requirement.
+        let adHoc = try makeApp(in: try folder("adhoc"), version: "0.1.70")
+        XCTAssertFalse(UpdateInstaller.isCertificateRequirement(UpdateInstaller.designatedRequirement(of: adHoc)))
+    }
+
+    func testRequirementIsEnforcedWhenTheInstalledAppHasACertificate() throws {
+        let zip = try zip(try makeApp(in: try folder("src"), version: "0.1.70"), to: "u.zip")
+        let id = "app.autoanalyst.AutoAnalyst"
+        // A requirement the (ad-hoc) download can't meet is refused…
+        XCTAssertThrowsError(try UpdateInstaller.unpackAndVerify(zip, in: try folder("w1"), expecting: AppVersion("0.1.70")!, bundleIdentifier: id,
+                                                                 requirement: "identifier \"\(id)\" and certificate root = H\"0000000000000000000000000000000000000000\"")) { e in
+            XCTAssertEqual(e as? UpdateError, .notAnUpdate("it isn't signed with the same certificate as the installed app"))
+        }
+        // …an ad-hoc installed app (no certificate) doesn't impose one.
+        XCTAssertNoThrow(try UpdateInstaller.unpackAndVerify(zip, in: try folder("w2"), expecting: AppVersion("0.1.70")!, bundleIdentifier: id,
+                                                             requirement: "cdhash H\"abc\""))
+    }
+}

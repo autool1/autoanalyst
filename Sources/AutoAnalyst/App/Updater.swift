@@ -106,7 +106,8 @@ final class Updater {
                 let zip = try await UpdateChecker(repository: repository).download(update, into: work)
                 phase = .installing
                 let newApp = try UpdateInstaller.unpackAndVerify(zip, in: work, expecting: update.version,
-                                                                 bundleIdentifier: Bundle.main.bundleIdentifier ?? "")
+                                                                 bundleIdentifier: Bundle.main.bundleIdentifier ?? "",
+                                                                 requirement: UpdateInstaller.designatedRequirement(of: Bundle.main.bundleURL))
                 let target = Bundle.main.bundleURL
                 try UpdateInstaller.replace(target, with: newApp)
                 try? FileManager.default.removeItem(at: work)
