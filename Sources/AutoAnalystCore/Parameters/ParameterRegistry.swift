@@ -29,6 +29,8 @@ public enum ParameterID: String, CaseIterable, Codable, Sendable, Identifiable {
     case beta, volatility3M, pctFrom52WeekHigh, position52WeekRange
     // Ownership & positioning
     case institutionalOwnership, insiderOwnership, shortInterestPctFloat
+    // Ownership signals (changes and activity)
+    case institutionalOwnershipChange, insiderBuyers90D, insiderNetBuying12M, shortDaysToCover, shortInterestChange
 
     public var id: String { rawValue }
     public var definition: ParameterDefinition { ParameterRegistry.definition(for: self) }
@@ -360,6 +362,21 @@ public enum ParameterRegistry {
         case .insiderOwnership:
             return d("Insider ownership", .ownership, .percent, 0...100, 5...100, true,
                      "Share held by officers, directors and 10% owners, from their latest Form 3/4/5 holdings. An estimate: rare filers can be missed.", .form4)
+        case .institutionalOwnershipChange:
+            return d("Institutional ownership change (QoQ, pp)", .ownership, .percent, -20...20, 0...20, nil,
+                     "Change in institutional ownership since the previous quarter's 13F filings, in percentage points.", .thirteenF)
+        case .insiderBuyers90D:
+            return d("Insiders buying (90 days)", .ownership, .number, 0...10, 2...10, true,
+                     "Officers, directors and 10% owners who bought shares on the open market in the last 90 days. Three or more is a cluster buy.", .form4)
+        case .insiderNetBuying12M:
+            return d("Insider net buying (12M, % of market cap)", .ownership, .percent, -2...2, 0...2, true,
+                     "Open-market purchases minus discretionary sales by insiders over 12 months, as % of market cap. Sales under 10b5-1 trading plans aren't counted.", .form4)
+        case .shortDaysToCover:
+            return d("Days to cover", .ownership, .ratio, 0...20, 0...5, nil,
+                     "Shares sold short divided by average daily volume (FINRA).", .finra)
+        case .shortInterestChange:
+            return d("Short interest change (since last report)", .ownership, .percent, -50...100, -50...0, nil,
+                     "Change in shares sold short since FINRA's previous report.", .finra)
         case .shortInterestPctFloat:
             return d("Short interest % float", .ownership, .percent, 0...60, 0...10, nil,
                      "Shares sold short (FINRA, last settlement date) as % of float, estimated as shares outstanding minus insider holdings.", .finra)

@@ -77,6 +77,8 @@ public enum StoreFiles {
     public static let universe = "universe.json"
     public static let profileCache = "profile-cache.json"
     public static let ownershipSync = "ownership-sync.json"
+    /// 13F ownership by quarter, for the quarter-on-quarter change.
+    public static let ownershipHistory = "ownership-history.json"
     public static let insiderSync = "insider-sync.json"
     public static let shortInterestSync = "short-interest-sync.json"
     /// Claude's 10-K dependency extractions, by accession number.

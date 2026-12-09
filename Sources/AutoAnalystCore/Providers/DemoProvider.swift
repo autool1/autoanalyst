@@ -134,6 +134,12 @@ public struct DemoProvider: MarketDataProvider, PriceHistoryProvider, FilingsPro
             let s = seed(for: c.ticker)
             values[ParameterID.insiderOwnership.rawValue] = s % 7 == 0 ? 15 + Double(s % 30) : Double(s % 40) / 10
             values[ParameterID.shortInterestPctFloat.rawValue] = s % 11 == 0 ? 12 + Double(s % 15) : 0.5 + Double(s % 60) / 10
+            // Fictional ownership signals.
+            values[ParameterID.insiderBuyers90D.rawValue] = s % 9 == 0 ? Double(3 + s % 3) : Double(s % 3 == 0 ? 1 : 0)
+            values[ParameterID.insiderNetBuying12M.rawValue] = s % 9 == 0 ? Double(s % 40) / 100 : -Double(s % 25) / 100
+            values[ParameterID.shortDaysToCover.rawValue] = 0.5 + Double(s % 70) / 10
+            values[ParameterID.shortInterestChange.rawValue] = Double(Int(s % 61) - 25)
+            values[ParameterID.institutionalOwnershipChange.rawValue] = Double(Int(s % 81) - 40) / 10
             return UniverseEntry(ticker: c.ticker, name: c.name, sector: c.sector, country: "US",
                                  exchange: c.raw["marketCapitalization", default: 0] > 50_000 ? "NYSE" : "NASDAQ",
                                  values: values)

@@ -386,7 +386,8 @@ final class AppState {
                 let shares = try await Self.sharesOutstanding(for: current, store: store, market: market)
                 let pct = ShortInterestCalculator.percentOfFloat(records, universe: current, sharesOutstanding: shares)
                 guard let latest = self?.universe else { return }
-                let (updated, count) = ShortInterestCalculator.apply(pct, to: latest)
+                let signals = ShortInterestCalculator.signals(records, universe: latest)
+                let (updated, count) = ShortInterestCalculator.apply(pct, signals: signals, to: latest)
                 let info = ShortInterestSyncInfo(settlementDate: date, updated: count)
                 try? await store.save(updated, to: StoreFiles.universe)
                 try? await store.save(info, to: StoreFiles.shortInterestSync)
@@ -465,8 +466,9 @@ final class AppState {
             do {
                 let shares = try await Self.sharesOutstanding(for: snapshot, store: store, market: market)
                 let listing = try await edgar.listedCompanies()
-                let (updated, info) = try await OwnershipSync(edgar: edgar).run(universe: snapshot, sharesOutstanding: shares,
-                                                                                listing: listing) { [weak self] phase in
+                let history = await store.load(OwnershipHistory.self, from: StoreFiles.ownershipHistory) ?? [:]
+                let (updated, info, newHistory) = try await OwnershipSync(edgar: edgar).run(universe: snapshot, sharesOutstanding: shares,
+                                                                                            listing: listing, history: history) { [weak self] phase in
                     Task { @MainActor [weak self] in
                         guard let self, self.isOwnershipSyncing else { return }
                         self.ownershipPhase = phase
@@ -474,6 +476,7 @@ final class AppState {
                 }
                 try? await store.save(updated, to: StoreFiles.universe)
                 try? await store.save(info, to: StoreFiles.ownershipSync)
+                try? await store.save(newHistory, to: StoreFiles.ownershipHistory)
                 self?.universe = updated
                 self?.ownershipInfo = info
                 self?.ownershipMessage = "Institutional ownership for \(info.updated) of \(updated.count) companies, from \(info.filings) 13F reports (holdings as of \(info.period))."

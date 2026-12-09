@@ -29,6 +29,33 @@ public struct OwnershipSyncInfo: Codable, Hashable, Sendable {
     }
 }
 
+/// Quarter-end ("30-JUN-2026") → ticker → institutional ownership %.
+public typealias OwnershipHistory = [String: [String: Double]]
+
+public enum OwnershipChange {
+    static func date(_ period: String) -> Date? { InsiderOwnershipAggregator.date(period) }
+
+    /// The latest quarter in `history` before `period`.
+    public static func previousPeriod(before period: String, in history: OwnershipHistory) -> String? {
+        guard let d = date(period) else { return nil }
+        return history.keys.compactMap { k in date(k).map { (k, $0) } }.filter { $0.1 < d }.max { $0.1 < $1.1 }?.0
+    }
+
+    /// Ticker → change in percentage points from the previous quarter on record.
+    public static func changes(history: OwnershipHistory, period: String) -> [String: Double] {
+        guard let now = history[period], let prev = previousPeriod(before: period, in: history), let then = history[prev] else { return [:] }
+        var out: [String: Double] = [:]
+        for (t, v) in now { if let w = then[t] { out[t] = v - w } }
+        return out
+    }
+
+    /// Keeps the newest `keep` quarters.
+    public static func pruned(_ history: OwnershipHistory, keep: Int) -> OwnershipHistory {
+        let newest = history.keys.sorted { (date($0) ?? .distantPast) > (date($1) ?? .distantPast) }.prefix(keep)
+        return history.filter { newest.contains($0.key) }
+    }
+}
+
 public enum ThirteenFDataSets {
     public static let listingPage = URL(string: "https://www.sec.gov/data-research/sec-markets-data/form-13f-data-sets")!
 
@@ -224,7 +251,8 @@ public struct TSVReader {
 
     public init(url: URL) { self.url = url }
 
-    /// Calls `row` with the requested columns (by header name) for every data line.
+    /// Calls `row` with the requested columns (by header name) for every data line. A name starting with
+    /// "?" is optional: older files without that column give "".
     public func forEachRow(columns: [String], chunkSize: Int = 4 << 20, _ row: ([String]) throws -> Void) throws {
         guard let handle = try? FileHandle(forReadingFrom: url) else { throw CocoaError(.fileReadNoSuchFile) }
         defer { try? handle.close() }
@@ -238,7 +266,12 @@ public struct TSVReader {
             guard let idx = indices else {
                 let header = fields.map { String($0) }
                 indices = try columns.map { name in
-                    guard let i = header.firstIndex(of: name) else { throw ProviderError.decoding("13F data set: no \(name) column") }
+                    let optional = name.hasPrefix("?")
+                    let column = optional ? String(name.dropFirst()) : name
+                    guard let i = header.firstIndex(of: column) else {
+                        if optional { return Int.max }
+                        throw ProviderError.decoding("data set has no \(column) column")
+                    }
                     return i
                 }
                 return
@@ -268,6 +301,7 @@ public struct OwnershipSync: Sendable {
         case downloading
         case reading(rows: Int)
         case matching
+        case previousQuarter
     }
 
     let edgar: EdgarProvider
@@ -278,23 +312,17 @@ public struct OwnershipSync: Sendable {
         self.workDirectory = workDirectory
     }
 
-    /// The newest data set's URL.
-    public func latestDataSet() async throws -> URL {
+    /// The data sets on sec.gov, newest first.
+    public func dataSets() async throws -> [URL] {
         let html = String(decoding: try await edgar.httpClient.get(ThirteenFDataSets.listingPage), as: UTF8.self)
-        guard let url = ThirteenFDataSets.links(fromHTML: html).first else {
-            throw ProviderError.notFound("13F data sets on sec.gov")
-        }
-        return url
+        let links = ThirteenFDataSets.links(fromHTML: html)
+        guard !links.isEmpty else { throw ProviderError.notFound("13F data sets on sec.gov") }
+        return links
     }
 
-    /// Downloads and aggregates the newest data set and writes `institutionalOwnership` into the universe.
-    /// - Parameter sharesOutstanding: ticker → shares outstanding (shares, not millions).
-    public func run(universe: [UniverseEntry], sharesOutstanding: [String: Double], listing: [ListedCompany],
-                    progress: @escaping @Sendable (Phase) -> Void) async throws -> (universe: [UniverseEntry], info: OwnershipSyncInfo) {
-        progress(.finding)
-        let dataset = try await latestDataSet()
-        try Task.checkCancellation()
-
+    /// Downloads and aggregates one data set: its quarter, how many reports, and ticker → ownership %.
+    func process(_ dataset: URL, listing: [ListedCompany], sharesOutstanding: [String: Double],
+                 progress: @escaping @Sendable (Phase) -> Void) async throws -> (period: String, filings: Int, pct: [String: Double]) {
         progress(.downloading)
         let fm = FileManager.default
         try? fm.removeItem(at: workDirectory)
@@ -323,19 +351,44 @@ public struct OwnershipSync: Sendable {
                     progress(.reading(rows: agg.rowsRead))
                 }
             }
-
         progress(.matching)
-        let pct = agg.ownership(listing: listing, sharesOutstanding: sharesOutstanding)
+        return (period, accepted.count, agg.ownership(listing: listing, sharesOutstanding: sharesOutstanding))
+    }
+
+    /// Downloads and aggregates the newest data set (and the previous quarter's, the first time, for the
+    /// quarter-on-quarter change), then writes `institutionalOwnership` and `institutionalOwnershipChange`.
+    /// - Parameters:
+    ///   - sharesOutstanding: ticker → shares outstanding (shares, not millions).
+    ///   - history: earlier results, quarter-end ("30-JUN-2026") → ticker → %; returned updated.
+    public func run(universe: [UniverseEntry], sharesOutstanding: [String: Double], listing: [ListedCompany],
+                    history: OwnershipHistory = [:],
+                    progress: @escaping @Sendable (Phase) -> Void) async throws -> (universe: [UniverseEntry], info: OwnershipSyncInfo, history: OwnershipHistory) {
+        progress(.finding)
+        let sets = try await dataSets()
+        try Task.checkCancellation()
+        let newest = try await process(sets[0], listing: listing, sharesOutstanding: sharesOutstanding, progress: progress)
+        var hist = history
+        hist[newest.period] = newest.pct
+        if OwnershipChange.previousPeriod(before: newest.period, in: hist) == nil, sets.count > 1 {
+            progress(.previousQuarter)
+            let prior = try await process(sets[1], listing: listing, sharesOutstanding: sharesOutstanding, progress: progress)
+            if prior.period != newest.period { hist[prior.period] = prior.pct }
+        }
+        hist = OwnershipChange.pruned(hist, keep: 4)
+        let change = OwnershipChange.changes(history: hist, period: newest.period)
+
         var updated = universe
         var count = 0
         for i in updated.indices {
-            if let v = pct[updated[i].ticker] {
+            let t = updated[i].ticker
+            if let v = newest.pct[t] {
                 updated[i].values[ParameterID.institutionalOwnership.rawValue] = v
                 count += 1
             }
+            if let c = change[t] { updated[i].values[ParameterID.institutionalOwnershipChange.rawValue] = c }
         }
-        let info = OwnershipSyncInfo(period: period, dataset: dataset.lastPathComponent, filings: accepted.count, updated: count)
-        return (updated, info)
+        let info = OwnershipSyncInfo(period: newest.period, dataset: sets[0].lastPathComponent, filings: newest.filings, updated: count)
+        return (updated, info, hist)
     }
 
     static func unzip(_ zip: URL, files: [String], into dir: URL) throws {

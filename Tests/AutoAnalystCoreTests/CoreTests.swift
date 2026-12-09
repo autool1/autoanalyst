@@ -2131,3 +2131,88 @@ final class MarkdownPreviewTests: XCTestCase {
         XCTAssertEqual(MarkdownPreview.plain(""), "")
     }
 }
+
+final class OwnershipSignalTests: XCTestCase {
+    func day(_ s: String) -> Date { InsiderOwnershipAggregator.date(s)! }
+
+    func testInsiderActivityCountsBuyersAndDiscretionaryNet() throws {
+        var a = InsiderOwnershipAggregator()
+        func filing(_ acc: String, _ owners: [String], plan: Bool = false) {
+            a.addSubmission(accession: acc, issuerCIK: 1, filingDate: day("01-DEC-2026"), tenB51Plan: plan)
+            for o in owners { a.addOwner(accession: acc, ownerCIK: o) }
+        }
+        filing("b1", ["ceo"]); a.addTransaction(accession: "b1", code: "P", date: day("20-NOV-2026"), shares: 1_000, price: 10)
+        filing("b2", ["cfo"]); a.addTransaction(accession: "b2", code: "P", date: day("25-NOV-2026"), shares: 500, price: 10)
+        filing("b3", ["ceo"]); a.addTransaction(accession: "b3", code: "P", date: day("26-NOV-2026"), shares: 100, price: 10)   // same buyer
+        filing("old", ["dir"]); a.addTransaction(accession: "old", code: "P", date: day("01-JUN-2026"), shares: 100, price: 10) // > 90 days
+        filing("s1", ["vp"]); a.addTransaction(accession: "s1", code: "S", date: day("10-NOV-2026"), shares: 300, price: 10)
+        filing("s2", ["vp"], plan: true); a.addTransaction(accession: "s2", code: "S", date: day("12-NOV-2026"), shares: 9_999, price: 10)
+        filing("g", ["ceo"]); a.addTransaction(accession: "g", code: "A", date: day("27-NOV-2026"), shares: 50_000, price: 0)   // grant: ignored
+        filing("ancient", ["dir"]); a.addTransaction(accession: "ancient", code: "P", date: day("01-JAN-2025"), shares: 999, price: 10)
+
+        let act = try XCTUnwrap(a.activity()[1])
+        XCTAssertEqual(act.buyers90D, 2)                                   // ceo, cfo
+        XCTAssertEqual(act.bought12M, 10_000 + 5_000 + 1_000 + 1_000, accuracy: 1e-9)
+        XCTAssertEqual(act.soldDiscretionary12M, 3_000, accuracy: 1e-9)    // 10b5-1 sale left out
+        XCTAssertEqual(act.net12M, 14_000, accuracy: 1e-9)
+
+        var entry = UniverseEntry(ticker: "X", name: "X", values: [ParameterID.marketCap.rawValue: 1])   // $1M
+        InsiderOwnershipSync.applyActivity(act, hasInsiderData: true, to: &entry)
+        XCTAssertEqual(entry.values[ParameterID.insiderBuyers90D.rawValue], 2)
+        XCTAssertEqual(try XCTUnwrap(entry.values[ParameterID.insiderNetBuying12M.rawValue]), 1.4, accuracy: 1e-9)
+        var quiet = UniverseEntry(ticker: "Q", name: "Q", values: [:])
+        InsiderOwnershipSync.applyActivity(nil, hasInsiderData: true, to: &quiet)
+        XCTAssertEqual(quiet.values[ParameterID.insiderBuyers90D.rawValue], 0)
+        var unknown = UniverseEntry(ticker: "U", name: "U", values: [:])
+        InsiderOwnershipSync.applyActivity(nil, hasInsiderData: false, to: &unknown)
+        XCTAssertTrue(unknown.values.isEmpty)
+    }
+
+    func testOptionalTSVColumns() throws {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("opt-\(UUID().uuidString).tsv")
+        defer { try? FileManager.default.removeItem(at: url) }
+        try Data("A\tB\n1\t2\n".utf8).write(to: url)
+        var rows: [[String]] = []
+        try TSVReader(url: url).forEachRow(columns: ["B", "?MISSING", "A"]) { rows.append($0) }
+        XCTAssertEqual(rows, [["2", "", "1"]])
+    }
+
+    func testShortInterestSignals() throws {
+        let universe = [UniverseEntry(ticker: "AAA", name: "A", values: [:]), UniverseEntry(ticker: "BRK-B", name: "B", values: [:]),
+                        UniverseEntry(ticker: "NEW", name: "N", values: [:])]
+        let r = { (s: String, c: Double, p: Double?, d: Double) in
+            ShortInterestRecord(symbolCode: s, currentShortPositionQuantity: c, daysToCoverQuantity: d, settlementDate: "2026-11-13",
+                                previousShortPositionQuantity: p)
+        }
+        let sig = ShortInterestCalculator.signals([r("AAA", 1_200, 1_000, 2.5), r("BRK.B", 500, 1_000, 1.2), r("NEW", 10, nil, 0.4)],
+                                                  universe: universe)
+        XCTAssertEqual(try XCTUnwrap(sig["AAA"]?.change), 20, accuracy: 1e-9)
+        XCTAssertEqual(sig["AAA"]?.daysToCover, 2.5)
+        XCTAssertEqual(try XCTUnwrap(sig["BRK-B"]?.change), -50, accuracy: 1e-9)
+        XCTAssertNil(try XCTUnwrap(sig["NEW"]).change)
+        let (u, _) = ShortInterestCalculator.apply([:], signals: sig, to: universe)
+        XCTAssertEqual(u[0].values[ParameterID.shortDaysToCover.rawValue], 2.5)
+        XCTAssertEqual(u[1].values[ParameterID.shortInterestChange.rawValue], -50)
+        XCTAssertNil(u[2].values[ParameterID.shortInterestChange.rawValue])
+    }
+
+    func testOwnershipHistoryChangeAndPruning() {
+        let history: OwnershipHistory = ["31-MAR-2026": ["A": 50, "B": 70], "30-JUN-2026": ["A": 55, "C": 10],
+                                         "31-DEC-2025": ["A": 1], "30-SEP-2025": ["A": 2], "30-JUN-2025": ["A": 3]]
+        XCTAssertEqual(OwnershipChange.previousPeriod(before: "30-JUN-2026", in: history), "31-MAR-2026")
+        XCTAssertNil(OwnershipChange.previousPeriod(before: "30-JUN-2025", in: history))
+        XCTAssertEqual(OwnershipChange.changes(history: history, period: "30-JUN-2026"), ["A": 5])
+        XCTAssertEqual(Set(OwnershipChange.pruned(history, keep: 3).keys), ["30-JUN-2026", "31-MAR-2026", "31-DEC-2025"])
+    }
+
+    func testSignalsAreScreenableAndInDemoData() {
+        let ids: [ParameterID] = [.institutionalOwnershipChange, .insiderBuyers90D, .insiderNetBuying12M, .shortDaysToCover, .shortInterestChange]
+        let demo = DemoProvider.universe()
+        for id in ids {
+            XCTAssertTrue(id.definition.source.isScreenableNow, id.rawValue)
+            XCTAssertTrue(id.definition.source.isFromSync, id.rawValue)
+            XCTAssertEqual(demo.compactMap { $0.values[id.rawValue] }.count, demo.count, id.rawValue)
+        }
+        XCTAssertTrue(demo.contains { ($0.values[ParameterID.insiderBuyers90D.rawValue] ?? 0) >= 3 })
+    }
+}

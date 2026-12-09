@@ -9,6 +9,8 @@ public struct ShortInterestRecord: Codable, Hashable, Sendable {
     public let currentShortPositionQuantity: Double?
     public let daysToCoverQuantity: Double?
     public let settlementDate: String?
+    /// Shares short at the previous report (for the change).
+    public var previousShortPositionQuantity: Double? = nil
 }
 
 public struct ShortInterestSyncInfo: Codable, Hashable, Sendable {
@@ -77,7 +79,7 @@ public struct FINRAShortInterest: Sendable {
         let body: [String: Any] = [
             "limit": Self.pageSize, "offset": offset,
             "compareFilters": [["compareType": "EQUAL", "fieldName": "settlementDate", "fieldValue": settlementDate]],
-            "fields": ["symbolCode", "currentShortPositionQuantity", "daysToCoverQuantity", "settlementDate"],
+            "fields": ["symbolCode", "currentShortPositionQuantity", "previousShortPositionQuantity", "daysToCoverQuantity", "settlementDate"],
         ]
         req.httpBody = try JSONSerialization.data(withJSONObject: body)
         let (data, response) = try await session.data(for: req)
@@ -119,13 +121,41 @@ public enum ShortInterestCalculator {
         return out
     }
 
-    public static func apply(_ pct: [String: Double], to universe: [UniverseEntry]) -> (universe: [UniverseEntry], updated: Int) {
+    /// Ticker → (days to cover, % change in shares short since the previous report). Share classes add up.
+    public static func signals(_ records: [ShortInterestRecord], universe: [UniverseEntry]) -> [String: (daysToCover: Double?, change: Double?)] {
+        var current: [String: Double] = [:], previous: [String: Double] = [:], days: [String: Double] = [:]
+        for r in records {
+            let k = symbolKey(r.symbolCode)
+            if let q = r.currentShortPositionQuantity { current[k, default: 0] += q }
+            if let p = r.previousShortPositionQuantity { previous[k, default: 0] += p }
+            if let d = r.daysToCoverQuantity, d >= 0 { days[k] = max(days[k] ?? 0, d) }
+        }
+        var out: [String: (daysToCover: Double?, change: Double?)] = [:]
+        for e in universe {
+            let k = symbolKey(e.ticker)
+            guard current[k] != nil || days[k] != nil else { continue }
+            let change: Double? = {
+                guard let c = current[k], let p = previous[k], p > 0 else { return nil }
+                return (c / p - 1) * 100
+            }()
+            out[e.ticker] = (days[k], change)
+        }
+        return out
+    }
+
+    public static func apply(_ pct: [String: Double], signals: [String: (daysToCover: Double?, change: Double?)] = [:],
+                             to universe: [UniverseEntry]) -> (universe: [UniverseEntry], updated: Int) {
         var u = universe
         var n = 0
         for i in u.indices {
-            if let v = pct[u[i].ticker] {
+            let t = u[i].ticker
+            if let v = pct[t] {
                 u[i].values[ParameterID.shortInterestPctFloat.rawValue] = v
                 n += 1
+            }
+            if let s = signals[t] {
+                if let d = s.daysToCover { u[i].values[ParameterID.shortDaysToCover.rawValue] = d }
+                if let c = s.change { u[i].values[ParameterID.shortInterestChange.rawValue] = c }
             }
         }
         return (u, n)

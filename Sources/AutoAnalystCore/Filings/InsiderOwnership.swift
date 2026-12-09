@@ -26,14 +26,67 @@ public struct InsiderOwnershipAggregator: Sendable {
     }
 
     private var filings: [String: (issuer: Int, date: Date)] = [:]
+    /// Filings whose trades were made under a 10b5-1 plan (pre-scheduled, so not a judgement call).
+    private var planned: Set<String> = []
+    private var trades: [Trade] = []
+
+    struct Trade: Sendable {
+        let issuer: Int
+        let owner: String
+        let date: Date
+        let value: Double
+        let isBuy: Bool
+        let planned: Bool
+    }
     private var owners: [String: [String]] = [:]
     private var positions: [PositionKey: Latest] = [:]
     public private(set) var rowsRead = 0
 
     public init() {}
 
-    public mutating func addSubmission(accession: String, issuerCIK: Int, filingDate: Date) {
+    public mutating func addSubmission(accession: String, issuerCIK: Int, filingDate: Date, tenB51Plan: Bool = false) {
         filings[accession] = (issuerCIK, filingDate)
+        if tenB51Plan { planned.insert(accession) }
+    }
+
+    /// An open-market purchase (code P) or sale (code S); other codes (grants, exercises, gifts…) are ignored.
+    public mutating func addTransaction(accession: String, code: String, date: Date, shares: Double, price: Double) {
+        guard code == "P" || code == "S", shares > 0, price > 0, let f = filings[accession] else { return }
+        let owner = Set(owners[accession] ?? []).sorted().joined(separator: "|")
+        guard !owner.isEmpty else { return }
+        trades.append(Trade(issuer: f.issuer, owner: owner, date: date, value: shares * price, isBuy: code == "P",
+                            planned: planned.contains(accession)))
+    }
+
+    public struct Activity: Hashable, Sendable {
+        /// Distinct insiders (or joint filers) who bought on the open market in the last 90 days.
+        public let buyers90D: Int
+        /// USD bought on the open market in the last 12 months.
+        public let bought12M: Double
+        /// USD sold outside 10b5-1 plans in the last 12 months.
+        public let soldDiscretionary12M: Double
+        public var net12M: Double { bought12M - soldDiscretionary12M }
+    }
+
+    /// Issuer CIK → insider trading activity, relative to the newest trade in the data.
+    public func activity() -> [Int: Activity] {
+        guard let newest = trades.map(\.date).max() else { return [:] }
+        let since90 = newest.addingTimeInterval(-90 * 86_400), since365 = newest.addingTimeInterval(-365 * 86_400)
+        var buyers: [Int: Set<String>] = [:], bought: [Int: Double] = [:], sold: [Int: Double] = [:]
+        for t in trades where t.date > since365 {
+            if t.isBuy {
+                bought[t.issuer, default: 0] += t.value
+                if t.date > since90 { buyers[t.issuer, default: []].insert(t.owner) }
+            } else if !t.planned {
+                sold[t.issuer, default: 0] += t.value
+            }
+        }
+        var out: [Int: Activity] = [:]
+        for issuer in Set(bought.keys).union(sold.keys) {
+            out[issuer] = Activity(buyers90D: buyers[issuer]?.count ?? 0, bought12M: bought[issuer] ?? 0,
+                                   soldDiscretionary12M: sold[issuer] ?? 0)
+        }
+        return out
     }
 
     public mutating func addOwner(accession: String, ownerCIK: String) {
@@ -139,6 +192,16 @@ public struct InsiderOwnershipSync: Sendable {
         self.workDirectory = workDirectory
     }
 
+    /// Writes the insider trading signals. A company with insider filings but no trades gets zeros;
+    /// one with no insider data at all gets nothing (unknown, not zero).
+    static func applyActivity(_ a: InsiderOwnershipAggregator.Activity?, hasInsiderData: Bool, to entry: inout UniverseEntry) {
+        guard a != nil || hasInsiderData else { return }
+        entry.values[ParameterID.insiderBuyers90D.rawValue] = Double(a?.buyers90D ?? 0)
+        if let mc = entry.values[ParameterID.marketCap.rawValue], mc > 0 {
+            entry.values[ParameterID.insiderNetBuying12M.rawValue] = (a?.net12M ?? 0) / (mc * 1_000_000) * 100
+        }
+    }
+
     /// "…/2026q3_form345.zip" links, newest first.
     public static func links(fromHTML html: String) -> [URL] {
         guard let re = try? NSRegularExpression(pattern: #"href="([^"]*?(\d{4})q(\d)_form345\.zip)""#, options: [.caseInsensitive]) else { return [] }
@@ -180,21 +243,28 @@ public struct InsiderOwnershipSync: Sendable {
             try? fm.removeItem(at: zip)
 
             try TSVReader(url: dir.appendingPathComponent("SUBMISSION.tsv"))
-                .forEachRow(columns: ["ACCESSION_NUMBER", "ISSUERCIK", "FILING_DATE"]) { f in
+                .forEachRow(columns: ["ACCESSION_NUMBER", "ISSUERCIK", "FILING_DATE", "?AFF10B5ONE"]) { f in
                     if let cik = Int(f[1]), let d = InsiderOwnershipAggregator.date(f[2]) {
-                        agg.addSubmission(accession: f[0], issuerCIK: cik, filingDate: d)
+                        agg.addSubmission(accession: f[0], issuerCIK: cik, filingDate: d, tenB51Plan: f[3] == "1" || f[3].lowercased() == "true")
                     }
                 }
             try TSVReader(url: dir.appendingPathComponent("REPORTINGOWNER.tsv"))
                 .forEachRow(columns: ["ACCESSION_NUMBER", "RPTOWNERCIK"]) { agg.addOwner(accession: $0[0], ownerCIK: $0[1]) }
             for (file, order, derivative) in [("NONDERIV_TRANS.tsv", "NONDERIV_TRANS_SK", false), ("NONDERIV_HOLDING.tsv", "NONDERIV_HOLDING_SK", false),
                                               ("DERIV_TRANS.tsv", "DERIV_TRANS_SK", true), ("DERIV_HOLDING.tsv", "DERIV_HOLDING_SK", true)] {
+                // Transaction tables also carry code, date, shares and price (holding tables leave them empty).
                 try TSVReader(url: dir.appendingPathComponent(file))
                     .forEachRow(columns: ["ACCESSION_NUMBER", order, "SECURITY_TITLE", "SHRS_OWND_FOLWNG_TRANS",
-                                          "DIRECT_INDIRECT_OWNERSHIP", "NATURE_OF_OWNERSHIP"]) { f in
-                        guard let shares = Double(f[3]) else { return }
-                        agg.addPosition(accession: f[0], order: Int(f[1]) ?? 0, title: f[2], sharesAfter: shares,
-                                        directOrIndirect: f[4], nature: f[5], derivative: derivative)
+                                          "DIRECT_INDIRECT_OWNERSHIP", "NATURE_OF_OWNERSHIP",
+                                          "?TRANS_CODE", "?TRANS_DATE", "?TRANS_SHARES", "?TRANS_PRICEPERSHARE"]) { f in
+                        if let shares = Double(f[3]) {
+                            agg.addPosition(accession: f[0], order: Int(f[1]) ?? 0, title: f[2], sharesAfter: shares,
+                                            directOrIndirect: f[4], nature: f[5], derivative: derivative)
+                        }
+                        if !derivative, InsiderOwnershipAggregator.countsAsCommon(f[2], derivative: false),
+                           let date = InsiderOwnershipAggregator.date(f[7]), let n = Double(f[8]), let price = Double(f[9]) {
+                            agg.addTransaction(accession: f[0], code: f[6], date: date, shares: n, price: price)
+                        }
                     }
             }
             try? fm.removeItem(at: dir)
@@ -202,12 +272,15 @@ public struct InsiderOwnershipSync: Sendable {
 
         progress("Form 4: adding up holdings…")
         let held = agg.insiderShares()
+        let activity = agg.activity()
         let cikByTicker = Dictionary(listing.map { ($0.ticker, $0.cik) }, uniquingKeysWith: { a, _ in a })
         var updated = universe
         var count = 0
         for i in updated.indices {
             let t = updated[i].ticker
-            guard let cik = cikByTicker[t], let shares = held[cik], let outstanding = sharesOutstanding[t], outstanding > 0 else { continue }
+            guard let cik = cikByTicker[t] else { continue }
+            Self.applyActivity(activity[cik], hasInsiderData: held[cik] != nil, to: &updated[i])
+            guard let shares = held[cik], let outstanding = sharesOutstanding[t], outstanding > 0 else { continue }
             updated[i].values[ParameterID.insiderOwnership.rawValue] = min(100, shares / outstanding * 100)
             count += 1
         }

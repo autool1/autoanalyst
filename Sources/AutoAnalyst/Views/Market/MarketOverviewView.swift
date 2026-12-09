@@ -18,6 +18,7 @@ struct MarketOverviewView: View {
                     breadthCard
                     heatmapCard
                     moversCard
+                    insiderBuyingCard
                 }
             }
             .padding(20)
@@ -80,6 +81,44 @@ struct MarketOverviewView: View {
                                 Color.secondary.opacity(0.06).frame(maxWidth: .infinity, minHeight: 24)
                                     .clipShape(RoundedRectangle(cornerRadius: 4))
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Companies where several insiders bought on the open market recently (from the Form 4 sync).
+    @ViewBuilder private var insiderBuyingCard: some View {
+        let buyers = ParameterID.insiderBuyers90D.rawValue, net = ParameterID.insiderNetBuying12M.rawValue
+        let hasData = state.universe.contains { $0.values[buyers] != nil }
+        let clusters = state.universe.filter { ($0.values[buyers] ?? 0) >= 2 }
+            .sorted { ($0.values[buyers] ?? 0, $0.values[net] ?? 0) > ($1.values[buyers] ?? 0, $1.values[net] ?? 0) }
+        SectionCard(title: "Insider buying",
+                    subtitle: "Companies where two or more insiders bought shares on the open market in the last 90 days. Three or more is a cluster buy.") {
+            if !hasData {
+                Text("Run Thesis Profiles → SEC & FINRA data → Insider ownership (Form 4) to see insider buying across the universe.")
+                    .font(.callout).foregroundStyle(.secondary)
+            } else if clusters.isEmpty {
+                Text("No company in the universe had two or more insiders buying in the last 90 days.").font(.callout).foregroundStyle(.secondary)
+            } else {
+                Grid(alignment: .leading, horizontalSpacing: 16, verticalSpacing: 6) {
+                    GridRow {
+                        Text("Company"); Text("Insiders buying").gridColumnAlignment(.trailing)
+                        Text("Net buying, 12M (% of market cap)").gridColumnAlignment(.trailing); Text("Sector")
+                    }
+                    .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
+                    ForEach(clusters.prefix(12)) { e in
+                        GridRow {
+                            HStack(spacing: 6) {
+                                Button(e.ticker) { state.openCompany(e.ticker) }.buttonStyle(.link).font(.callout.monospaced())
+                                Text(e.name).font(.callout).lineLimit(1)
+                            }
+                            Text("\(Int(e.values[buyers] ?? 0))").font(.callout.monospacedDigit())
+                                .foregroundStyle((e.values[buyers] ?? 0) >= 3 ? Color.green : Color.primary)
+                            Text(e.values[net].map { String(format: "%+.2f%%", $0) } ?? "–").font(.callout.monospacedDigit())
+                                .foregroundStyle(Fmt.change(e.values[net]))
+                            Text(e.sector ?? "").font(.caption).foregroundStyle(.secondary)
                         }
                     }
                 }

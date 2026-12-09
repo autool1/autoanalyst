@@ -117,6 +117,7 @@ struct ScreenerView: View {
         case .downloading: return "13F: downloading the data set (~100 MB)…"
         case .reading(let rows): return "13F: reading holdings (\(rows.formatted()) rows)…"
         case .matching: return "13F: matching issuers to tickers…"
+        case .previousQuarter: return "13F: also reading the previous quarter, for the change…"
         }
     }
 
