@@ -37,7 +37,11 @@ enum SnapshotRunner {
             FileHandle.standardError.write(Data("snapshots: no main window (windows: \(found))\n".utf8))
             exit(1)
         }
-        window.alphaValue = 0
+        // Dark mode, so screenshots look the same wherever they're made.
+        NSApplication.shared.appearance = NSAppearance(named: .darkAqua)
+        // Invisible on someone's Mac; visible on a CI machine (nobody to disturb), where the translucent
+        // sidebar otherwise renders blank because nothing is drawn behind an invisible window.
+        window.alphaValue = ProcessInfo.processInfo.environment["CI"] == "true" ? 1 : 0
         window.ignoresMouseEvents = true
         window.setFrame(NSRect(x: 0, y: 0, width: 1440, height: 1000), display: true)
 
