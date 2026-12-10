@@ -6,7 +6,7 @@ A native macOS app (SwiftUI) for researching listed companies. It brings togethe
 
 ## Screenshots
 
-Demo data (fictional companies), rendered by the app itself; the images are refreshed with each release.
+Demo data (fictional companies), rendered by the app itself; `scripts/release.sh` refreshes them with each release.
 
 | | |
 |---|---|
@@ -79,7 +79,7 @@ swift run AutoAnalyst
 
 Releases are built by GitHub Actions ([`build.yml`](.github/workflows/build.yml)): every push to `main` runs the tests, builds a universal app and updates the rolling **nightly** pre-release; `scripts/release.sh` tags the current `main` commit (`v0.1.<commit count>`) and the workflow publishes it as the latest stable release, which the install command and the in-app updater pick up.
 
-`scripts/snapshots.sh` renders every screen with demo data to `build/snapshots/` (in English, whatever the Mac's region), `scripts/readme-screenshots.sh` picks the README images from them, (a throwaway data folder and in-memory keys, so your own data and Keychain are never touched); CI does the same on every build and attaches the images to the workflow run.
+`scripts/snapshots.sh` renders every screen with demo data to `build/snapshots/`, in English whatever the Mac's region, with a throwaway data folder and in-memory keys (your own data and Keychain are never touched); `scripts/readme-screenshots.sh` picks the README images from them. CI renders the screens on every build too and attaches them to the workflow run for layout checks; GitHub's virtual machines draw the translucent sidebar blank, so the README images are made on a Mac by `scripts/release.sh`.
 
 Run the tests with:
 

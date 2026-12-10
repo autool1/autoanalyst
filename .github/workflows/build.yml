@@ -71,26 +71,12 @@ jobs:
           (cd dist && shasum -a 256 "$ASSET" > "$ASSET.sha256" && cat "$ASSET.sha256")
 
       - name: Screenshots (demo data)
-        # Renders every screen of the built app with demo data, to catch broken layouts.
+        # Renders every screen of the built app with demo data, to catch broken layouts. (On GitHub's
+        # virtual machines the translucent sidebar and toolbar render blank, so the README images are
+        # made on a Mac by scripts/release.sh instead.)
         id: shots
         continue-on-error: true
         run: scripts/snapshots.sh dist/screenshots build/AutoAnalyst.app/Contents/MacOS/AutoAnalyst
-
-      - name: Refresh README screenshots
-        # Releases (and manual runs) commit the regenerated README images to main when they changed.
-        if: steps.shots.outcome == 'success' && (startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch')
-        continue-on-error: true
-        run: |
-          git fetch -q origin main
-          git worktree add -q "$RUNNER_TEMP/main" origin/main
-          scripts/readme-screenshots.sh dist/screenshots "$RUNNER_TEMP/main/docs/screenshots"
-          cd "$RUNNER_TEMP/main"
-          if [[ -z "$(git status --porcelain docs/screenshots)" ]]; then echo "README screenshots unchanged."; exit 0; fi
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add docs/screenshots
-          git commit -q -m "Update README screenshots (${GITHUB_REF_NAME}) [skip ci]"
-          git push origin HEAD:main
 
       - uses: actions/upload-artifact@v4
         if: always()
