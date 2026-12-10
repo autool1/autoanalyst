@@ -39,6 +39,40 @@ final class FilingReaderTests: XCTestCase {
         XCTAssertFalse(doc.paragraphs(matching: ["revenue"]).isEmpty)
     }
 
+    func testSplitJoinsPagesUnderARepeatedHeading() {
+        // Microsoft-style: every page starts with "PART I" and the Item heading again.
+        let page = String(repeating: "Our cloud business grew as customers moved workloads. ", count: 30)
+        let text = """
+        Item 1. Business
+        Item 1A. Risk Factors
+        Item 3. Legal Proceedings
+        PART I
+        Item 1
+        BUSINESS first page. \(page)
+        PART I
+        Item 1
+        BUSINESS second page. \(page)
+        PART I
+        Item 1A
+        RISK FACTORS. \(page)
+        PART I
+        Item 1A
+        Risk factors continued. \(page)
+        PART I
+        Item 1A
+        Risk factors last page. \(page)
+        Item 3
+        Refer to Note 15 – Contingencies. \(page)
+        """
+        let sections = FilingSections.split(text, form: "10-K")
+        XCTAssertEqual(sections.map(\.key), ["1", "1A", "3"])
+        XCTAssertTrue(sections[0].text.hasPrefix("BUSINESS first page."))
+        XCTAssertTrue(sections[0].text.contains("BUSINESS second page."))
+        XCTAssertTrue(sections[1].text.contains("RISK FACTORS.") && sections[1].text.contains("Risk factors last page."))
+        XCTAssertFalse(sections[1].text.contains("Item 1A"))
+        XCTAssertFalse(sections[1].text.contains("Refer to Note 15"))
+    }
+
     func testFilingNumbersMatchesAccessionAndPriorYear() throws {
         func fact(_ start: String?, _ end: String, _ v: Double, _ accn: String, _ filed: String, form: String = "10-Q") -> [String: Any] {
             var d: [String: Any] = ["end": end, "val": v, "accn": accn, "filed": filed, "form": form]
@@ -396,12 +430,50 @@ final class ProxyTests: XCTestCase {
         let text = (filler.prefix(100) + ["SUMMARY COMPENSATION TABLE", "Name | Salary | Stock awards | Total", "Dana | 1,200,000 | 13,100,000 | 18,400,000"]
                     + filler.suffix(100) + ["Security Ownership of Certain Beneficial Owners", "All directors and executive officers as a group (14 persons) 6.4%"])
             .joined(separator: "\n")
-        let e = ProxyReport.excerpt(FilingDocument(sections: [FilingSection(key: "DEF 14A", title: "Proxy", text: text)], sourceURLs: []), following: 3)
+        let e = ProxyReport.excerpt(FilingDocument(sections: [FilingSection(key: "DEF 14A", title: "Proxy", text: text)], sourceURLs: []))
         XCTAssertTrue(e.contains("Dana | 1,200,000 | 13,100,000 | 18,400,000"))
         XCTAssertTrue(e.contains("as a group (14 persons) 6.4%"))
         XCTAssertFalse(e.contains("Routine paragraph number 50 "))
         XCTAssertTrue(ProxyReport.isProxy(Filing(accessionNumber: "a", form: "DEF 14A", filedAt: Date(), reportDate: nil, description: nil,
                                                  items: nil, documentURL: nil, indexURL: nil)))
+    }
+
+    func testExcerptGivesEachTopicItsOwnBudget() {
+        // A long proxy where a lower-priority phrase appears hundreds of times before the tables: it must not use up
+        // the limit, and the table titles must win over passing mentions of the same phrase.
+        let chatter = (0..<400).map { "Our board considers shareholder proposal number \($0) at length, with a long explanation of the process that follows here." }
+        let text = (chatter + ["In the narrative we mention the summary compensation table below, along with many other things that matter less to investors."]
+                    + (0..<50).map { "Filler \($0)" }
+                    + ["Summary Compensation Table", "Name | Salary | Total", "Dana | 1,200,000 | 18,400,000"]
+                    + (0..<50).map { "Filler B\($0)" }
+                    + ["Pay Versus Performance", "Year | Compensation actually paid | TSR", "2025 | 22,000,000 | 131"]
+                    + (0..<50).map { "Filler C\($0)" }
+                    + ["All directors and executive officers as a group (14 persons) 6.4%"])
+            .joined(separator: "\n")
+        let e = ProxyReport.excerpt(FilingDocument(sections: [FilingSection(key: "DEF 14A", title: "Proxy", text: text)], sourceURLs: []),
+                                    limit: 12_000)
+        XCTAssertLessThanOrEqual(e.count, 12_500)
+        XCTAssertTrue(e.contains("Dana | 1,200,000 | 18,400,000"))
+        XCTAssertTrue(e.contains("2025 | 22,000,000 | 131"))
+        XCTAssertTrue(e.contains("as a group (14 persons) 6.4%"))
+        XCTAssertTrue(e.contains("shareholder proposal number 0 "))
+        XCTAssertFalse(e.contains("shareholder proposal number 399 "))
+        // Kept passages stay in document order.
+        XCTAssertLessThan(e.range(of: "Dana")!.lowerBound, e.range(of: "as a group")!.lowerBound)
+    }
+
+    func testExhibitTypesFromFilingIndexPage() {
+        let page = """
+        <table class="tableFile" summary="Document Format Files">
+        <tr><th>Seq</th><th>Description</th><th>Document</th><th>Type</th><th>Size</th></tr>
+        <tr class="blueRow"><td>1</td><td>8-K</td><td><a href="/Archives/edgar/data/104169/000010416926000168/wmt-20261119.htm">wmt-20261119.htm</a></td><td>8-K</td><td>40000</td></tr>
+        <tr><td>2</td><td>EX-99.2</td><td><a href="/Archives/edgar/data/104169/000010416926000168/earningspresentationfy27.htm">earningspresentationfy27.htm</a></td><td>EX-99.2</td><td>90000</td></tr>
+        <tr class="blueRow"><td>3</td><td>EX-99.1</td><td><a href="/Archives/edgar/data/104169/000010416926000168/earningsreleasefy27q3.htm">earningsreleasefy27q3.htm</a></td><td>EX-99.1</td><td>300000</td></tr>
+        <tr><td>4</td><td>GRAPHIC</td><td><a href="/Archives/edgar/data/104169/000010416926000168/logo.jpg">logo.jpg</a></td><td>GRAPHIC</td><td>9000</td></tr>
+        </table>
+        """
+        XCTAssertEqual(EdgarProvider.exhibitNames(fromIndexPage: page), ["earningsreleasefy27q3.htm", "earningspresentationfy27.htm"])
+        XCTAssertEqual(EdgarProvider.exhibitNames(fromIndexPage: "<html>No table</html>"), [])
     }
 }
 

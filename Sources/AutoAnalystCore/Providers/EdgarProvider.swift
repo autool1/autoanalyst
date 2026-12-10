@@ -136,8 +136,17 @@ public struct EdgarProvider: FilingsProvider {
         }
         // 8-K: the press release is usually exhibit 99.x.
         if filing.form.uppercased().hasPrefix("8-K"), let folder = filing.indexURL {   // the filing's folder URL
-            if let obj = try? await http.getJSONObject(folder.appendingPathComponent("index.json")) {
-                for name in Self.exhibitNames(fromIndex: obj).prefix(3) {
+            // The index page lists each document's exhibit type (file names don't always say "ex99",
+            // e.g. Walmart's "earningsreleasefy27q3.htm"); the file-name check is the fallback.
+            var names: [String] = []
+            if let page = try? await http.get(folder.appendingPathComponent("\(filing.accessionNumber)-index.htm")) {
+                names = Self.exhibitNames(fromIndexPage: String(decoding: page, as: UTF8.self))
+            }
+            if names.isEmpty, let obj = try? await http.getJSONObject(folder.appendingPathComponent("index.json")) {
+                names = Self.exhibitNames(fromIndex: obj)
+            }
+            do {
+                for name in names.prefix(3) {
                     let url = folder.appendingPathComponent(name)
                     guard let data = try? await http.get(url) else { continue }
                     let text = name.lowercased().hasSuffix(".txt") ? Self.decode(data) : HTMLText.extract(Self.decode(data))
@@ -152,6 +161,22 @@ public struct EdgarProvider: FilingsProvider {
 
     static func decode(_ data: Data) -> String {
         String(data: data, encoding: .utf8) ?? String(data: data, encoding: .isoLatin1) ?? ""
+    }
+
+    /// EX-99 documents from a filing's index page ("…-index.htm"), whose table gives each document's type,
+    /// in exhibit order (99.1 before 99.2).
+    static func exhibitNames(fromIndexPage html: String) -> [String] {
+        guard let typeRE = try? NSRegularExpression(pattern: #"<td[^>]*>\s*(EX-99[^<]*?)\s*</td>"#, options: [.caseInsensitive]),
+              let hrefRE = try? NSRegularExpression(pattern: #"href="[^"]*/([^/"]+\.(?:htm|html|txt))""#, options: [.caseInsensitive]) else { return [] }
+        var found: [(type: String, file: String)] = []
+        for row in html.components(separatedBy: "<tr").dropFirst() {
+            let ns = row as NSString
+            guard let t = typeRE.firstMatch(in: row, range: NSRange(location: 0, length: ns.length)),
+                  let h = hrefRE.firstMatch(in: row, range: NSRange(location: 0, length: ns.length)) else { continue }
+            let file = ns.substring(with: h.range(at: 1))
+            if !found.contains(where: { $0.file == file }) { found.append((ns.substring(with: t.range(at: 1)).uppercased(), file)) }
+        }
+        return found.sorted { $0.type.localizedStandardCompare($1.type) == .orderedAscending }.map(\.file)
     }
 
     /// EX-99 exhibit file names from a filing folder's index.json.

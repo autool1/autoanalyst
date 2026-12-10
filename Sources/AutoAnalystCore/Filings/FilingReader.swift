@@ -311,15 +311,23 @@ public enum FilingSections {
         guard !matches.isEmpty else {
             return [FilingSection(key: "DOC", title: "Document", text: text)]
         }
+        func key(_ i: Int) -> String { ns.substring(with: matches[i].range(at: 1)).uppercased() }
         var best: [String: (Int, String)] = [:]   // key -> (length, text)
-        for (i, m) in matches.enumerated() {
-            let key = ns.substring(with: m.range(at: 1)).uppercased()
-            let start = m.range.location + m.range.length
-            let end = i + 1 < matches.count ? matches[i + 1].range.location : ns.length
-            guard end > start else { continue }
-            let body = ns.substring(with: NSRange(location: start, length: end - start)).trimmingCharacters(in: .whitespacesAndNewlines)
+        var i = 0
+        while i < matches.count {
+            // Some filers repeat the heading at the top of every page ("PART II  Item 7"): a run of headings with
+            // the same key is one section, joined without the repeats, rather than a page each.
+            var j = i + 1
+            while j < matches.count && key(j) == key(i) { j += 1 }
+            let pages: [String] = (i..<j).compactMap { k in
+                let start = matches[k].range.location + matches[k].range.length
+                let end = k + 1 < matches.count ? matches[k + 1].range.location : ns.length
+                return end > start ? ns.substring(with: NSRange(location: start, length: end - start)) : nil
+            }
+            let body = pages.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
             // 10-Q Part II restarts numbering at 1; Part II "Item 1A" is risk factors (kept as 1A).
-            if body.count > (best[key]?.0 ?? 0) { best[key] = (body.count, body) }
+            if body.count > (best[key(i)]?.0 ?? 0) { best[key(i)] = (body.count, body) }
+            i = j
         }
         let order = titles.keys.sorted { a, b in
             let na = Int(a.prefix { $0.isNumber }) ?? 0, nb = Int(b.prefix { $0.isNumber }) ?? 0

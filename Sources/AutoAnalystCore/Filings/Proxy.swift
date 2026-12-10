@@ -166,21 +166,42 @@ public struct ProxyReport: Codable, Hashable, Sendable {
     - summary: two or three sentences on what stands out.
     """
 
-    static let keywords = ["summary compensation table", "pay versus performance", "compensation actually paid", "pay ratio",
-                           "security ownership", "beneficial owner", "beneficially own", "as a group", "related person",
-                           "related party", "independent", "lead independent", "chair", "say-on-pay", "say on pay",
-                           "shareholder proposal", "stockholder proposal"]
+    /// What to look for, most important first, with how many lines after a match to keep (tables arrive
+    /// as lines, so table titles get long windows).
+    static let passageGroups: [(keywords: [String], following: Int)] = [
+        (["summary compensation table"], 70),
+        (["pay versus performance", "compensation actually paid"], 70),
+        (["security ownership of", "beneficial ownership of", "all directors and executive officers as a group",
+          "directors and executive officers as a group", "as a group ("], 60),
+        (["pay ratio"], 25),
+        (["related person", "related party", "related-person", "related-party", "certain relationships and related"], 30),
+        (["say-on-pay", "say on pay", "advisory vote to approve"], 20),
+        (["lead independent director", "director independence", "board leadership structure", "independent chair"], 25),
+        (["shareholder proposal", "stockholder proposal"], 15),
+    ]
 
-    /// The passages that hold these facts: each paragraph mentioning a keyword plus the lines after it
-    /// (tables arrive as lines), within `limit` characters.
-    public static func excerpt(_ doc: FilingDocument, limit: Int = 150_000, following: Int = 30) -> String {
+    /// The passages that hold these facts, within `limit` characters. Each group gets its own budget, so a
+    /// common phrase can't crowd out the rest, and table titles (short lines) are taken before passing mentions.
+    public static func excerpt(_ doc: FilingDocument, limit: Int = 150_000) -> String {
         let lines = doc.sections.flatMap { $0.text.components(separatedBy: "\n") }.map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
+        let lower = lines.map { $0.lowercased() }
+        let groupBudget = limit / passageGroups.count * 2
         var keep = IndexSet()
-        for (i, line) in lines.enumerated() {
-            let lower = line.lowercased()
-            if keywords.contains(where: { lower.contains($0) }) {
-                keep.insert(integersIn: i..<min(lines.count, i + following))
+        var used = 0
+        for group in passageGroups {
+            let matches = lower.indices.filter { i in group.keywords.contains { lower[i].contains($0) } }
+                // Headings and table titles first (short lines), then mentions in running text, in document order.
+                .sorted { (lines[$0].count > 100 ? 1 : 0, $0) < (lines[$1].count > 100 ? 1 : 0, $1) }
+            var groupUsed = 0
+            for i in matches {
+                let window = IndexSet(integersIn: i..<min(lines.count, i + group.following)).subtracting(keep)
+                let size = window.reduce(0) { $0 + lines[$1].count + 1 }
+                if size == 0 { continue }
+                if groupUsed + size > groupBudget || used + size > limit { break }
+                keep.formUnion(window)
+                groupUsed += size
+                used += size
             }
         }
         var out = ""
@@ -189,9 +210,8 @@ public struct ProxyReport: Codable, Hashable, Sendable {
             if i != last + 1 { out += "\n[…]\n" }
             out += lines[i] + "\n"
             last = i
-            if out.count > limit { break }
         }
-        return String(out.prefix(limit))
+        return out
     }
 
     public static func prompt(company: String, filing: Filing, document: FilingDocument) -> String {
