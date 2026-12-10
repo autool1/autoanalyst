@@ -4,6 +4,18 @@ A native macOS app (SwiftUI) for researching listed companies. It brings togethe
 
 > **Research and education only — not financial advice.** There is no trading, no brokerage connection and no buy/sell recommendations. Projections are hypothetical and can be wrong.
 
+## Screenshots
+
+Demo data (fictional companies), rendered by the app itself; the images are refreshed with each release.
+
+| | |
+|---|---|
+| <img src="docs/screenshots/screener.jpg" alt="Thesis Profiles screener" width="420"><br>**Thesis Profiles**: weighted criteria and ranked matches | <img src="docs/screenshots/company.jpg" alt="Company page" width="420"><br>**Company page**: price, key stats and thesis fit |
+| <img src="docs/screenshots/guidance.jpg" alt="Guidance tracker" width="420"><br>**Guidance tracker**: results against the company's own guidance | <img src="docs/screenshots/proxy.jpg" alt="Proxy statement analysis" width="420"><br>**Proxy statement**: CEO pay, board and flags |
+| <img src="docs/screenshots/research-report.jpg" alt="Research report" width="420"><br>**Research report**: written by Claude with cited sources | <img src="docs/screenshots/market-overview.jpg" alt="Market overview" width="420"><br>**Market overview**: breadth and sector × size heatmap |
+| <img src="docs/screenshots/special-situations.jpg" alt="Special situations" width="420"><br>**Special situations**: spin-offs, tenders, mergers, activists | <img src="docs/screenshots/portfolio.jpg" alt="Paper portfolio" width="420"><br>**Paper portfolio**: risk, correlations and factors |
+| <img src="docs/screenshots/research-hub.jpg" alt="Research hub" width="420"><br>**Research hub**: your watchlist by what needs attention | <img src="docs/screenshots/macro.jpg" alt="Macro dashboard" width="420"><br>**Macro**: regime read, yield curve and FRED series |
+
 ## What it does
 
 | Area | Highlights |
@@ -67,7 +79,7 @@ swift run AutoAnalyst
 
 Releases are built by GitHub Actions ([`build.yml`](.github/workflows/build.yml)): every push to `main` runs the tests, builds a universal app and updates the rolling **nightly** pre-release; `scripts/release.sh` tags the current `main` commit (`v0.1.<commit count>`) and the workflow publishes it as the latest stable release, which the install command and the in-app updater pick up.
 
-`scripts/snapshots.sh` renders every screen with demo data to `build/snapshots/` (a throwaway data folder and in-memory keys, so your own data and Keychain are never touched); CI does the same on every build and attaches the images to the workflow run.
+`scripts/snapshots.sh` renders every screen with demo data to `build/snapshots/` (in English, whatever the Mac's region), `scripts/readme-screenshots.sh` picks the README images from them, (a throwaway data folder and in-memory keys, so your own data and Keychain are never touched); CI does the same on every build and attaches the images to the workflow run.
 
 Run the tests with:
 

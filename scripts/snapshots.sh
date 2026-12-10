@@ -17,7 +17,8 @@ DATA="$(mktemp -d "${TMPDIR:-/tmp}/autoanalyst-snapshots.XXXXXX")"
 trap 'rm -rf "$DATA"' EXIT
 rm -rf "$OUT" && mkdir -p "$OUT"
 OUT_ABS="$(cd "$OUT" && pwd)"
-AUTOANALYST_DATA_DIR="$DATA" "$BIN" --snapshots "$OUT_ABS" &
+# English (US) formatting whatever this Mac's region, so dates and numbers read the same everywhere.
+AUTOANALYST_DATA_DIR="$DATA" "$BIN" --snapshots "$OUT_ABS" -AppleLanguages "(en-US)" -AppleLocale en_US &
 PID=$!
 for _ in $(seq 1 180); do kill -0 "$PID" 2>/dev/null || break; sleep 1; done
 if kill -0 "$PID" 2>/dev/null; then kill "$PID"; echo "snapshots: timed out" >&2; exit 1; fi

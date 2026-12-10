@@ -325,11 +325,18 @@ struct PortfolioView: View {
             if a.correlations.isEmpty {
                 Text("Needs price history for at least two holdings.").foregroundStyle(.secondary)
             } else {
+                // The colour scale runs blue (lowest) → white (middle) → red (highest) across the values shown:
+                // pale cells near the middle get dark text, strong ones white.
+                let lo = a.correlations.map(\.correlation).min() ?? -1, hi = a.correlations.map(\.correlation).max() ?? 1
                 Chart {
                     ForEach(a.correlations) { p in
+                        let t = hi > lo ? (p.correlation - lo) / (hi - lo) : 0.5
                         RectangleMark(x: .value("A", p.a), y: .value("B", p.b))
                             .foregroundStyle(by: .value("Correlation", p.correlation))
-                            .annotation(position: .overlay) { Text(String(format: "%.2f", p.correlation)).font(.caption2) }
+                            .annotation(position: .overlay) {
+                                Text(String(format: "%.2f", p.correlation)).font(.caption2)
+                                    .foregroundStyle(abs(t - 0.5) < 0.3 ? Color.black : Color.white)
+                            }
                     }
                 }
                 .chartForegroundStyleScale(range: Gradient(colors: [.blue, .white, .red]))
