@@ -128,16 +128,40 @@ public struct DependencyReport: Codable, Hashable, Sendable {
         let words = ["maturit", "principal payments", "customer", "concentration", "supplier", "sole source", "single source",
                      "litigation", "lawsuit", "legal proceedings", "contingenc", "settlement"]
         var notes = ""
+        var schedules = 0
         for s in doc.sections where !keys.contains(s.key.uppercased()) {
-            for p in s.text.components(separatedBy: "\n") where p.count > 60 {
-                let lower = p.lowercased()
-                guard words.contains(where: { lower.contains($0) }) else { continue }
-                if out.count + notes.count + p.count > limit { break }
-                notes += p + "\n"
+            let lines = s.text.components(separatedBy: "\n")
+            var i = 0
+            while i < lines.count {
+                let p = lines[i], lower = p.lowercased()
+                // A debt maturity schedule is a table of short rows (year, amount) that carry no keyword themselves:
+                // keep the table under its introduction ("Annual maturities of long-term debt … are as follows").
+                if Self.introducesDebtSchedule(lower), schedules < 30_000 {
+                    // The table ends at the next paragraph of prose.
+                    var block = lines[i] + "\n", j = i + 1
+                    while j < lines.count && block.count < 3_000 && lines[j].count < 200 { block += lines[j] + "\n"; j += 1 }
+                    if out.count + notes.count + block.count > limit { break }
+                    notes += block
+                    schedules += block.count
+                    i = j
+                    continue
+                }
+                if p.count > 60, words.contains(where: { lower.contains($0) }) {
+                    if out.count + notes.count + p.count > limit { break }
+                    notes += p + "\n"
+                }
+                i += 1
             }
         }
         if !notes.isEmpty { out += "<section title=\"Relevant paragraphs from the rest of the filing\">\n\(notes)</section>\n" }
         return out
+    }
+
+    static func introducesDebtSchedule(_ lower: String) -> Bool {
+        lower.count < 1_200   // JPMorgan's introduction is a 742-character paragraph
+            && ["maturit", "principal payments", "principal amount"].contains { lower.contains($0) }
+            && ["debt", "notes", "borrowings"].contains { lower.contains($0) }
+            && (["as follows", "following table"].contains { lower.contains($0) } || lower.trimmingCharacters(in: .whitespaces).hasSuffix(":"))
     }
 
     public static func prompt(company: String, filing: Filing, document: FilingDocument) -> String {

@@ -323,6 +323,24 @@ final class DependencyTests: XCTestCase {
         XCTAssertFalse(e.contains("Unrelated accounting policy"))
         XCTAssertLessThan(e.count, 62_000)                         // MD&A trimmed to its share
     }
+
+    func testExcerptKeepsTheDebtMaturityTableUnderItsIntroduction() {
+        let filler = String(repeating: "Unrelated accounting policy text that should not be included. ", count: 60)
+        let doc = FilingDocument(sections: [
+            FilingSection(key: "7", title: "Item 7. MD&A", text: "MD&A text."),
+            FilingSection(key: "8", title: "Item 8. Financial Statements", text: [
+                filler,
+                "Annual maturities of long-term debt during the next five years and thereafter are as follows:",
+                "Fiscal Year", "\t", "Annual Maturity", "2027", "$", "2,451", "2028", "4,208", "2029", "3,517", "Thereafter", "25,640",
+                "Total", "$", "35,816",
+                filler,
+            ].joined(separator: "\n")),
+        ], sourceURLs: [])
+        let e = DependencyReport.excerpt(doc, limit: 60_000)
+        XCTAssertTrue(e.contains("Annual maturities of long-term debt"))
+        XCTAssertTrue(e.contains("2028\n4,208\n2029\n3,517\nThereafter\n25,640"))
+        XCTAssertFalse(e.contains("Unrelated accounting policy"))
+    }
 }
 
 final class GuidanceTests: XCTestCase {
@@ -503,10 +521,22 @@ final class ProxyTests: XCTestCase {
         XCTAssertTrue(e.contains("Dana | 1,200,000 | 18,400,000"))
         XCTAssertTrue(e.contains("2025 | 22,000,000 | 131"))
         XCTAssertTrue(e.contains("as a group (14 persons) 6.4%"))
-        XCTAssertTrue(e.contains("shareholder proposal number 0 "))
-        XCTAssertFalse(e.contains("shareholder proposal number 399 "))
+        XCTAssertLessThan(e.components(separatedBy: "shareholder proposal number").count - 1, 40)   // of 400
         // Kept passages stay in document order.
         XCTAssertLessThan(e.range(of: "Dana")!.lowerBound, e.range(of: "as a group")!.lowerBound)
+    }
+
+    func testExcerptKeepsATableWithOneCellPerLine() {
+        // Walmart-style: every cell on its own line, so the CEO's row sits a few hundred lines below the title.
+        var table = ["Summary Compensation Table", "Name and Principal Position", "Fiscal Year", "Salary ($)", "Stock Awards ($)", "Total ($)"]
+        for name in ["Doug McMillon", "John David Rainey", "John Furner", "Kath McLay", "Chris Nicholas"] {
+            for year in ["2026", "2025", "2024"] { table += [name, year, "1,500,000", "19,250,000", "27,408,854"].map { "\($0) " } + ["\t"] }
+        }
+        let text = (table + (0..<100).map { "Filler paragraph \($0) with enough words to look like running text in a proxy statement." })
+            .joined(separator: "\n")
+        let e = ProxyReport.excerpt(FilingDocument(sections: [FilingSection(key: "DEF 14A", title: "Proxy", text: text)], sourceURLs: []))
+        XCTAssertTrue(e.contains("Chris Nicholas"))       // the last row of the table
+        XCTAssertFalse(e.contains("Filler paragraph 99 "))
     }
 
     func testExhibitTypesFromFilingIndexPage() {

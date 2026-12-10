@@ -166,36 +166,54 @@ public struct ProxyReport: Codable, Hashable, Sendable {
     - summary: two or three sentences on what stands out.
     """
 
-    /// What to look for, most important first, with how many lines after a match to keep (tables arrive
-    /// as lines, so table titles get long windows).
-    static let passageGroups: [(keywords: [String], following: Int)] = [
-        (["summary compensation table"], 70),
-        (["pay versus performance", "compensation actually paid"], 70),
-        (["security ownership of", "beneficial ownership of", "all directors and executive officers as a group",
-          "directors and executive officers as a group", "as a group ("], 60),
-        (["pay ratio"], 25),
-        (["related person", "related party", "related-person", "related-party", "certain relationships and related"], 30),
-        (["say-on-pay", "say on pay", "advisory vote to approve"], 20),
-        (["lead independent director", "director independence", "board leadership structure", "independent chair"], 25),
-        (["shareholder proposal", "stockholder proposal"], 15),
+    /// What to look for, most important first, with how much text after a match to keep, in characters:
+    /// filers often put every table cell on its own line, so a table title needs a long window.
+    static let passageGroups: [(keywords: [String], chars: Int)] = [
+        (["summary compensation"], 9_000),   // Walmart titles it "Summary Compensation"
+        (["pay versus performance", "compensation actually paid"], 7_000),
+        (["security ownership of", "beneficial ownership of", "stock ownership of", "all directors and executive officers as a group",
+          "directors and executive officers as a group", "as a group (", "greater than 5%", "more than 5%", "more than five percent"], 7_000),
+        (["pay ratio"], 2_500),
+        (["related person", "related party", "related-person", "related-party", "certain relationships and related"], 3_000),
+        (["say-on-pay", "say on pay", "advisory vote to approve"], 2_000),
+        (["lead independent director", "director independence", "board leadership structure", "independent chair",
+          "are independent", "is independent"], 2_500),
+        (["shareholder proposal", "stockholder proposal"], 1_500),
     ]
 
     /// The passages that hold these facts, within `limit` characters. Each group gets its own budget, so a
-    /// common phrase can't crowd out the rest, and table titles (short lines) are taken before passing mentions.
+    /// common phrase can't crowd out the rest. Within a group, the passages with the most figures ("1,500,000")
+    /// come first, which finds the table itself rather than mentions of it, then short lines (headings).
     public static func excerpt(_ doc: FilingDocument, limit: Int = 150_000) -> String {
         let lines = doc.sections.flatMap { $0.text.components(separatedBy: "\n") }.map { $0.trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
         let lower = lines.map { $0.lowercased() }
+        // Each line joined to the next: hard-wrapped proxies (Apple's) break phrases across lines.
+        let joined = lower.indices.map { $0 + 1 < lower.count ? lower[$0] + " " + lower[$0 + 1] : lower[$0] }
+        let numberRE = try? NSRegularExpression(pattern: #"\d{1,3}(?:,\d{3})+"#)
+        var figuresBefore = [0]   // figuresBefore[j]: grouped numbers in lines 0..<j
+        for l in lines { figuresBefore.append(figuresBefore.last! + (numberRE?.numberOfMatches(in: l, range: NSRange(location: 0, length: (l as NSString).length)) ?? 0)) }
         let groupBudget = limit / passageGroups.count * 2
         var keep = IndexSet()
         var used = 0
         for group in passageGroups {
-            let matches = lower.indices.filter { i in group.keywords.contains { lower[i].contains($0) } }
-                // Headings and table titles first (short lines), then mentions in running text, in document order.
-                .sorted { (lines[$0].count > 100 ? 1 : 0, $0) < (lines[$1].count > 100 ? 1 : 0, $1) }
+            let windowChars = min(group.chars, groupBudget)
+            let candidates: [(start: Int, end: Int, figures: Int)] = lower.indices
+                .filter { i in group.keywords.contains { k in
+                    // On this line, or across the break to the next (but not wholly on the next line: that's its own match).
+                    lower[i].contains(k) || (joined[i].contains(k) && !(i + 1 < lower.count && lower[i + 1].contains(k)))
+                } }
+                .map { i in
+                    var end = i, chars = 0
+                    while end < lines.count && chars < windowChars { chars += lines[end].count + 1; end += 1 }
+                    return (i, end, figuresBefore[end] - figuresBefore[i])
+                }
+                .sorted { a, b in
+                    (-a.figures, lines[a.start].count > 100 ? 1 : 0, a.start) < (-b.figures, lines[b.start].count > 100 ? 1 : 0, b.start)
+                }
             var groupUsed = 0
-            for i in matches {
-                let window = IndexSet(integersIn: i..<min(lines.count, i + group.following)).subtracting(keep)
+            for c in candidates {
+                let window = IndexSet(integersIn: c.start..<c.end).subtracting(keep)
                 let size = window.reduce(0) { $0 + lines[$1].count + 1 }
                 if size == 0 { continue }
                 if groupUsed + size > groupBudget || used + size > limit { break }
