@@ -57,6 +57,19 @@ final class FundamentalsTests: XCTestCase {
         XCTAssertEqual(filings[0].category, .pressRelease)
     }
 
+    func testNoteProgrammeProspectusesDoNotCrowdOutReports() throws {
+        // A bank's feed: thousands of 424B2 / FWP note supplements around the filings that matter.
+        var forms = Array(repeating: "424B2", count: 3_000) + ["8-K"] + Array(repeating: "FWP", count: 500) + ["DEF 14A", "424B5", "10-K"]
+        forms.insert("4", at: 5)
+        let n = forms.count
+        let recent: [String: Any] = ["accessionNumber": (0..<n).map { "0000019617-26-\($0)" }, "form": forms,
+                                     "filingDate": Array(repeating: "2026-06-01", count: n)]
+        let filings = try EdgarProvider.parseSubmissions(["filings": ["recent": recent]], cik: 19617, limit: 30)
+        XCTAssertEqual(filings.filter { ["424B2", "FWP"].contains($0.form) }.count, 10)
+        XCTAssertEqual(filings.map(\.form).filter { !["424B2", "FWP"].contains($0) }, ["4", "8-K", "DEF 14A", "424B5", "10-K"])
+        XCTAssertEqual(try EdgarProvider.parseSubmissions(["filings": ["recent": recent]], cik: 19617, limit: 3).count, 3)
+    }
+
     func testFrameParsingAndDeepSyncYear() throws {
         let json = #"{"tag":"Assets","data":[{"cik":320193,"val":3.5E11,"end":"2024-09-28"},{"cik":789019,"val":5.1E11}]}"#
         let values = EdgarDeepSync.parseFrame(try JSONSerialization.jsonObject(with: Data(json.utf8)))

@@ -222,7 +222,8 @@ public extension RiskFactorDiffer {
         if let older, let newer {
             pair = (older, newer)
         } else {
-            guard let p = annualPair(try await provider.filings(ticker, limit: 300)) else { throw LoadError.notEnoughReports }
+            let annual = try await provider.filings(ticker, limit: 2) { ["10-K", "10-K405"].contains($0.form.uppercased()) }
+            guard let p = annualPair(annual) else { throw LoadError.notEnoughReports }
             pair = p
         }
         if pair.0.filedAt > pair.1.filedAt { pair = (pair.1, pair.0) }

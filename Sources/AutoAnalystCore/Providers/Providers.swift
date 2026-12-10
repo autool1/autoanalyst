@@ -38,11 +38,20 @@ public protocol FilingsProvider: Sendable {
     /// All listed US companies, roughly ordered by size (SEC's own ordering).
     func listedCompanies() async throws -> [ListedCompany]
     func filings(_ ticker: String, limit: Int) async throws -> [Filing]
+    /// The newest filings that satisfy `matching`, up to `limit`, looking as far back as needed rather than
+    /// within the newest `limit` filings: use it to find a particular kind of report.
+    func filings(_ ticker: String, limit: Int, matching: (Filing) -> Bool) async throws -> [Filing]
     func annualFinancials(_ ticker: String) async throws -> [AnnualFinancials]
     /// Line items reported in one 10-Q / 10-K, with prior-year comparables and history.
     func filingNumbers(_ ticker: String, filing: Filing) async throws -> FilingNumbers?
     /// The filing's text split into sections (Items for 10-K/10-Q; exhibits such as EX-99.1 for 8-K).
     func filingDocument(_ ticker: String, filing: Filing) async throws -> FilingDocument
+}
+
+public extension FilingsProvider {
+    func filings(_ ticker: String, limit: Int, matching: (Filing) -> Bool) async throws -> [Filing] {
+        Array(try await filings(ticker, limit: 1_000).filter(matching).prefix(limit))
+    }
 }
 
 public protocol MacroProvider: Sendable {

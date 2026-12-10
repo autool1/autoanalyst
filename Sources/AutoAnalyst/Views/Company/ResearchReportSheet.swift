@@ -90,8 +90,8 @@ final class ResearchReportModel {
                                           hypotheses: [SavedHypothesis]) async -> String {
         let store = JSONStore()
         let deps = await store.load([String: DependencyReport].self, from: StoreFiles.dependencies) ?? [:]
-        let latest10K = (try? await filings.filings(t, limit: 300))?
-            .filter { ["10-K", "20-F", "40-F"].contains($0.form.uppercased()) }.max { $0.filedAt < $1.filedAt }
+        let latest10K = (try? await filings.filings(t, limit: 1) { ["10-K", "20-F", "40-F"].contains($0.form.uppercased()) })?
+            .max { $0.filedAt < $1.filedAt }
         let guidance = (await store.load([String: SavedGuidance].self, from: StoreFiles.guidance) ?? [:]).values.filter { $0.ticker == t }
         let proxy = (await store.load([String: SavedProxy].self, from: StoreFiles.proxies) ?? [:]).values
             .filter { $0.ticker == t }.max { $0.filedAt < $1.filedAt }

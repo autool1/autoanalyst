@@ -128,7 +128,7 @@ extension ResearchAgent {
             return t.map { [AgentSource(label: "\($0): SEC filing list", url: Self.edgarCompany($0))] } ?? []
         case "read_filing":
             guard let t, let acc = input.optionalString("accession"),
-                  let f = try? await env.filings.filings(t, limit: 300).first(where: { $0.accessionNumber == acc }) else { return [] }
+                  let f = try? await env.filings.filings(t, limit: 1, matching: { $0.accessionNumber == acc }).first else { return [] }
             return [AgentSource(label: "\(t) \(f.form) filed \(DateFormats.ymd.string(from: f.filedAt))", url: f.documentURL ?? f.indexURL)]
         case "run_dcf":
             return t.map { [AgentSource(label: "\($0): DCF calculated by AutoAnalyst from SEC cash flows", url: Self.edgarCompany($0, type: "10-K"))] } ?? []

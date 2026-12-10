@@ -336,8 +336,8 @@ public struct ResearchAgent: Sendable {
         case "list_filings":
             let t = try input.string("ticker").uppercased()
             let forms = Set(input.strings("forms").map { $0.uppercased() })
-            let filings = try await env.filings.filings(t, limit: 200)
-                .filter { forms.isEmpty || forms.contains($0.form.uppercased()) }
+            let filings = forms.isEmpty ? try await env.filings.filings(t, limit: 200)
+                : try await env.filings.filings(t, limit: 25) { forms.contains($0.form.uppercased()) }
             return filings.prefix(25).map { f in
                 "\(DateFormats.ymd.string(from: f.filedAt)) \(f.form) accession=\(f.accessionNumber)" +
                     (f.reportDate.map { " period=\($0)" } ?? "") + (f.description.map { " — \($0)" } ?? "") + (f.items.map { " items \($0)" } ?? "")
@@ -483,7 +483,7 @@ public struct ResearchAgent: Sendable {
     func readFiling(_ input: ToolInput) async throws -> String {
         let t = try input.string("ticker").uppercased()
         let accession = try input.string("accession")
-        guard let filing = try await env.filings.filings(t, limit: 300).first(where: { $0.accessionNumber == accession }) else {
+        guard let filing = try await env.filings.filings(t, limit: 1, matching: { $0.accessionNumber == accession }).first else {
             throw ToolInput.Invalid(message: "accession \(accession) not found for \(t); call list_filings first")
         }
         var s = "\(filing.form) filed \(DateFormats.ymd.string(from: filing.filedAt))\n"

@@ -11,9 +11,10 @@ final class MockURLProtocol: URLProtocol {
     private static let lock = NSLock()
     private static var routes: [(match: String, responses: [Canned])] = []
     private static var bodies: [String: [Data]] = [:]
+    private static var hits: [String: Int] = [:]
 
     static func reset() {
-        lock.lock(); routes = []; bodies = [:]; lock.unlock()
+        lock.lock(); routes = []; bodies = [:]; hits = [:]; lock.unlock()
     }
 
     static func route(_ match: String, _ responses: [Canned]) {
@@ -23,6 +24,12 @@ final class MockURLProtocol: URLProtocol {
     static func recordedBodies(_ match: String) -> [Data] {
         lock.lock(); defer { lock.unlock() }
         return bodies[match] ?? []
+    }
+
+    /// How many requests reached the route registered as `match`.
+    static func requestCount(_ match: String) -> Int {
+        lock.lock(); defer { lock.unlock() }
+        return hits[match] ?? 0
     }
 
     override class func canInit(with request: URLRequest) -> Bool {
@@ -53,6 +60,7 @@ final class MockURLProtocol: URLProtocol {
         var matched = ""
         if let i = Self.routes.firstIndex(where: { url.contains($0.match) }) {
             matched = Self.routes[i].match
+            Self.hits[matched, default: 0] += 1
             if Self.routes[i].responses.count > 1 { canned = Self.routes[i].responses.removeFirst() } else { canned = Self.routes[i].responses.first }
             if let body { Self.bodies[matched, default: []].append(body) }
         }
@@ -124,6 +132,40 @@ final class NetworkTests: XCTestCase {
         MockURLProtocol.route("api.stlouisfed.org/fred/series/observations", [Self.json("{\"observations\":[\(obs.joined(separator: ","))]}")])
         let o = try await FREDProvider(apiKey: "test").latest(.cpiInflation)
         XCTAssertEqual(o.value, 3, accuracy: 1e-9)
+    }
+
+    func testMatchingFilingsSearchOlderPagesOnlyWhenNeeded() async throws {
+        // A bank: the recent block is one year of note supplements and a single 10-K; the prior 10-K is two pages back.
+        func columns(_ forms: [String], from n: Int, date: String) -> [String: Any] {
+            ["accessionNumber": forms.indices.map { "0000019617-25-\(n + $0)" }, "form": forms,
+             "filingDate": Array(repeating: date, count: forms.count), "primaryDocument": Array(repeating: "doc.htm", count: forms.count)]
+        }
+        func body(_ obj: Any) -> MockURLProtocol.Canned {
+            .init(status: 200, body: try! JSONSerialization.data(withJSONObject: obj), contentType: "application/json")
+        }
+        let recent = columns(Array(repeating: "424B2", count: 400) + ["10-K"] + Array(repeating: "424B2", count: 50), from: 0, date: "2026-02-13")
+        MockURLProtocol.route("sec.gov/files/company_tickers_exchange.json",
+                              [body(["fields": ["cik", "name", "ticker", "exchange"], "data": [[19617, "JPMorgan Chase & Co", "JPM", "NYSE"]]])])
+        MockURLProtocol.route("submissions/CIK0000019617.json", [body(["filings": ["recent": recent, "files": [
+            ["name": "CIK0000019617-submissions-001.json"], ["name": "CIK0000019617-submissions-002.json"],
+            ["name": "CIK0000019617-submissions-003.json"]]]])])
+        MockURLProtocol.route("submissions-001.json", [body(columns(Array(repeating: "FWP", count: 30), from: 1_000, date: "2025-11-01"))])
+        MockURLProtocol.route("submissions-002.json", [body(columns(["424B2", "10-K", "8-K"], from: 2_000, date: "2025-02-14"))])
+        MockURLProtocol.route("submissions-003.json", [body(columns(["10-K"], from: 3_000, date: "2024-02-15"))])
+        let edgar = EdgarProvider(userAgent: "Test test@example.com", cache: CIKCache())
+
+        let one = try await edgar.filings("JPM", limit: 1) { $0.form == "10-K" }
+        XCTAssertEqual(one.map(\.accessionNumber), ["0000019617-25-400"])
+        XCTAssertEqual(MockURLProtocol.requestCount("submissions-001.json"), 0)   // found in the recent block
+        let two = try await edgar.filings("JPM", limit: 2) { $0.form == "10-K" }
+        XCTAssertEqual(two.map(\.accessionNumber), ["0000019617-25-400", "0000019617-25-2001"])
+        XCTAssertEqual(two[1].documentURL?.absoluteString, "https://www.sec.gov/Archives/edgar/data/19617/0000019617252001/doc.htm")
+        XCTAssertEqual(MockURLProtocol.requestCount("submissions-002.json"), 1)
+        XCTAssertEqual(MockURLProtocol.requestCount("submissions-003.json"), 0)   // stopped once two were found
+        // The plain list caps the note supplements, so the 10-K is in it.
+        let list = try await edgar.filings("JPM", limit: 20)
+        XCTAssertEqual(list.filter { $0.form == "424B2" }.count, 10)
+        XCTAssertTrue(list.contains { $0.form == "10-K" })
     }
 
     static func sse(_ events: [[String: Any]]) -> MockURLProtocol.Canned {

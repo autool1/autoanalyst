@@ -67,13 +67,40 @@ public struct EdgarProvider: FilingsProvider {
     public func filings(_ ticker: String, limit: Int = 200) async throws -> [Filing] {
         try checkConfigured()
         let cik = try await cik(for: ticker)
-        let obj = try await http.getJSONObject(URL(string: "https://data.sec.gov/submissions/CIK\(Self.paddedCIK(cik)).json")!)
+        let obj = try await http.getJSONObject(Self.submissionsURL("CIK\(Self.paddedCIK(cik)).json"))
         return try Self.parseSubmissions(obj, cik: cik, limit: limit)
     }
 
+    /// Searches the whole recent block (at least a year), then older pages of the history while fewer than
+    /// `limit` have been found: a bank's year can hold 26,000 filings, and a prior 10-K sits months of pages back.
+    public func filings(_ ticker: String, limit: Int, matching: (Filing) -> Bool) async throws -> [Filing] {
+        try checkConfigured()
+        let cik = try await cik(for: ticker)
+        let obj = try await http.getJSONObject(Self.submissionsURL("CIK\(Self.paddedCIK(cik)).json"))
+        guard let filings = (obj as? [String: Any])?["filings"] as? [String: Any],
+              let recent = filings["recent"] as? [String: Any] else { throw ProviderError.decoding("submissions") }
+        var out = try Self.parseColumns(recent, cik: cik, limit: limit, capNotes: false, matching: matching)
+        let older = (filings["files"] as? [[String: Any]] ?? []).compactMap { $0["name"] as? String }
+        for name in older.prefix(Self.olderPagesSearched) where out.count < limit {
+            let page = try await http.getJSONObject(Self.submissionsURL(name))
+            out += try Self.parseColumns(page, cik: cik, limit: limit - out.count, capNotes: false, matching: matching)
+        }
+        return out
+    }
+
+    static func submissionsURL(_ file: String) -> URL { URL(string: "https://data.sec.gov/submissions/\(file)")! }
+    /// About a month each for the busiest filers, years for most companies.
+    static let olderPagesSearched = 15
+
     static func parseSubmissions(_ obj: Any, cik: Int, limit: Int) throws -> [Filing] {
         guard let root = obj as? [String: Any], let filings = root["filings"] as? [String: Any],
-              let recent = filings["recent"] as? [String: Any],
+              let recent = filings["recent"] as? [String: Any] else { throw ProviderError.decoding("submissions") }
+        return try parseColumns(recent, cik: cik, limit: limit, capNotes: true) { _ in true }
+    }
+
+    /// One block of the submissions history: parallel arrays, newest first (the recent block and older pages alike).
+    static func parseColumns(_ obj: Any, cik: Int, limit: Int, capNotes: Bool, matching: (Filing) -> Bool) throws -> [Filing] {
+        guard let recent = obj as? [String: Any],
               let acc = recent["accessionNumber"] as? [String], let forms = recent["form"] as? [String],
               let dates = recent["filingDate"] as? [String] else { throw ProviderError.decoding("submissions") }
         let reportDates = recent["reportDate"] as? [String] ?? []
@@ -81,19 +108,31 @@ public struct EdgarProvider: FilingsProvider {
         let descs = recent["primaryDocDescription"] as? [String] ?? []
         let items = recent["items"] as? [String] ?? []
 
-        let n = min(acc.count, forms.count, dates.count, limit)
-        return (0..<n).compactMap { i in
-            guard let filed = DateFormats.ymd.date(from: dates[i]) else { return nil }
+        var out: [Filing] = []
+        var notes = 0
+        for i in 0..<min(acc.count, forms.count, dates.count) where out.count < limit {
+            // Banks file tens of thousands of note-programme prospectuses a year (JPMorgan: 26,000 of its 26,400
+            // filings); past a few they would push the annual report, proxy and 8-Ks out of the list.
+            if capNotes, noteProgrammeForms.contains(forms[i]) {
+                notes += 1
+                if notes > noteProgrammeCap { continue }
+            }
+            guard let filed = DateFormats.ymd.date(from: dates[i]) else { continue }
             let accNoDash = acc[i].replacingOccurrences(of: "-", with: "")
             let folder = "https://www.sec.gov/Archives/edgar/data/\(cik)/\(accNoDash)/"
             let doc = i < docs.count && !docs[i].isEmpty ? URL(string: folder + docs[i]) : nil
-            return Filing(accessionNumber: acc[i], form: forms[i], filedAt: filed,
-                          reportDate: i < reportDates.count && !reportDates[i].isEmpty ? reportDates[i] : nil,
-                          description: i < descs.count && !descs[i].isEmpty ? descs[i] : nil,
-                          items: i < items.count && !items[i].isEmpty ? items[i] : nil,
-                          documentURL: doc, indexURL: URL(string: folder))
+            let filing = Filing(accessionNumber: acc[i], form: forms[i], filedAt: filed,
+                                reportDate: i < reportDates.count && !reportDates[i].isEmpty ? reportDates[i] : nil,
+                                description: i < descs.count && !descs[i].isEmpty ? descs[i] : nil,
+                                items: i < items.count && !items[i].isEmpty ? items[i] : nil,
+                                documentURL: doc, indexURL: URL(string: folder))
+            if matching(filing) { out.append(filing) }
         }
+        return out
     }
+
+    static let noteProgrammeForms: Set<String> = ["424B2", "424B3", "FWP"]
+    static let noteProgrammeCap = 10
 
     // MARK: Financials (XBRL company facts)
 

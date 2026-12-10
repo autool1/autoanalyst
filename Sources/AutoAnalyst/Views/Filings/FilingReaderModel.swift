@@ -270,8 +270,7 @@ final class FilingReaderModel {
         Task {
             defer { dependencyStatus = nil }
             do {
-                let filings = try await provider.filings(t, limit: 300)
-                let annual = filings.filter { ["10-K", "10-K405", "20-F", "40-F"].contains($0.form.uppercased()) }
+                let annual = try await provider.filings(t, limit: 2) { ["10-K", "10-K405", "20-F", "40-F"].contains($0.form.uppercased()) }
                     .sorted { $0.filedAt > $1.filedAt }.prefix(2)
                 guard !annual.isEmpty else { throw ProviderError.notFound("annual report for \(t)") }
                 var saved = await store.load([String: DependencyReport].self, from: StoreFiles.dependencies) ?? [:]
@@ -303,7 +302,7 @@ final class FilingReaderModel {
         Task {
             defer { guidanceStatus = nil }
             do {
-                let filings = try await provider.filings(t, limit: 300).filter(GuidanceReport.isResultsRelease)
+                let filings = try await provider.filings(t, limit: releases, matching: GuidanceReport.isResultsRelease)
                     .sorted { $0.filedAt > $1.filedAt }.prefix(releases)
                 var saved = await store.load([String: SavedGuidance].self, from: StoreFiles.guidance) ?? [:]
                 guidancePending = filings.filter { saved[$0.accessionNumber] == nil }.count
@@ -335,7 +334,7 @@ final class FilingReaderModel {
         Task {
             defer { proxyStatus = nil }
             do {
-                guard let f = try await provider.filings(t, limit: 300).filter(ProxyReport.isProxy).max(by: { $0.filedAt < $1.filedAt }) else {
+                guard let f = try await provider.filings(t, limit: 1, matching: ProxyReport.isProxy).max(by: { $0.filedAt < $1.filedAt }) else {
                     throw ProviderError.notFound("proxy statement (DEF 14A) for \(t)")
                 }
                 proxyFiling = f
