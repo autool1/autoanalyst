@@ -39,6 +39,38 @@ final class FilingReaderTests: XCTestCase {
         XCTAssertFalse(doc.paragraphs(matching: ["revenue"]).isEmpty)
     }
 
+    func testRiskFactorsFoundByTitleWhenThereAreNoItems() {
+        // Citigroup-style: a cross-reference index with page numbers, then the titles alone in the body.
+        let para = String(repeating: "Rising rates could reduce the value of our securities portfolio. ", count: 20)
+        let text = """
+        FORM 10-K CROSS-REFERENCE INDEX
+        MANAGEMENT’S DISCUSSION AND ANALYSIS \t 6
+        RISK FACTORS \t 49
+        HUMAN CAPITAL RESOURCES AND MANAGEMENT \t 60
+        MANAGING GLOBAL RISK \t 64
+        MANAGEMENT’S DISCUSSION AND ANALYSIS
+        Revenues were up. \(para)
+        RISK FACTORS
+        MARKET-RELATED RISKS
+        \(para)
+        LIQUIDITY RISKS
+        \(para)
+        HUMAN CAPITAL RESOURCES AND MANAGEMENT
+        We had 229,000 employees.
+        MANAGING GLOBAL RISK
+        LIQUIDITY RISK \t 91
+        """
+        let sections = FilingSections.split(text, form: "10-K")
+        XCTAssertEqual(sections.map(\.key), ["DOC", "1A"])
+        XCTAssertTrue(sections[1].text.hasPrefix("MARKET-RELATED RISKS"))
+        XCTAssertTrue(sections[1].text.contains("LIQUIDITY RISKS"))
+        XCTAssertFalse(sections[1].text.contains("229,000"))
+        XCTAssertTrue(sections[0].text.contains("229,000") && sections[0].text.contains("Revenues were up."))
+        XCTAssertFalse(sections[0].text.contains("MARKET-RELATED RISKS"))
+        // Without the index entry it stays one document.
+        XCTAssertEqual(FilingSections.split(text.replacingOccurrences(of: "RISK FACTORS \t 49\n", with: ""), form: "10-K").map(\.key), ["DOC"])
+    }
+
     func testSplitJoinsPagesUnderARepeatedHeading() {
         // Microsoft-style: every page starts with "PART I" and the Item heading again.
         let page = String(repeating: "Our cloud business grew as customers moved workloads. ", count: 30)
@@ -192,6 +224,21 @@ final class RiskDiffTests: XCTestCase {
         XCTAssertTrue(d.removed[0].contains("intellectual property"))
         XCTAssertTrue(d.modified[0].words.contains(.added("tariffs,")))
         XCTAssertFalse(d.modified[0].words.contains { if case .removed = $0 { return true }; return false })
+    }
+
+    func testParagraphsCutByAPageBreakAreJoined() {
+        let text = """
+        Changes in interest rates could reduce the value of the securities portfolio and the firm’s net interest
+        31
+        Parts I and II
+        income, which could adversely affect earnings, liquidity and capital levels across its businesses.
+        Conduct risks, including the negative impact that could result from misconduct of employees.
+        Reputation risks, including the commercial impact of decisions related to clients and business activities.
+        """
+        let paras = RiskFactorDiffer.paragraphs(text)
+        XCTAssertEqual(paras.count, 3)
+        XCTAssertTrue(paras[0].hasSuffix("net interest income, which could adversely affect earnings, liquidity and capital levels across its businesses."))
+        XCTAssertTrue(paras[1].hasPrefix("Conduct risks"))
     }
 
     func testWordDiffRoundTrips() {

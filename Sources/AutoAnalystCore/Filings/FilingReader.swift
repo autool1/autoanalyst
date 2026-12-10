@@ -309,6 +309,10 @@ public enum FilingSections {
         let ns = text as NSString
         let matches = re.matches(in: text, range: NSRange(location: 0, length: ns.length))
         guard !matches.isEmpty else {
+            if !is10Q, let found = riskFactorsByTitle(text) {
+                return [FilingSection(key: "DOC", title: "Document", text: found.rest),
+                        FilingSection(key: "1A", title: "Item 1A. Risk Factors", text: found.risks)]
+            }
             return [FilingSection(key: "DOC", title: "Document", text: text)]
         }
         func key(_ i: Int) -> String { ns.substring(with: matches[i].range(at: 1)).uppercased() }
@@ -343,5 +347,28 @@ public enum FilingSections {
             out.append(FilingSection(key: key, title: "Item \(key)", text: value.1))
         }
         return out.isEmpty ? [FilingSection(key: "DOC", title: "Document", text: text)] : out
+    }
+
+    /// Some 10-Ks (Citigroup's) have no Item headings: a cross-reference index lists the sections with page
+    /// numbers ("RISK FACTORS  49") and the body repeats each title alone on a line. The risk factors run from
+    /// that title to the next title in the index; nil unless the layout is exactly that.
+    static func riskFactorsByTitle(_ text: String) -> (risks: String, rest: String)? {
+        let lines = text.components(separatedBy: "\n")
+        let trimmed = lines.map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let pageRef = try? NSRegularExpression(pattern: #"^(\S.*?\S)\s+\d{1,3}$"#) else { return nil }
+        func indexTitle(_ i: Int) -> String? {
+            let l = trimmed[i]
+            guard l.count < 100, l == l.uppercased(),
+                  let m = pageRef.firstMatch(in: l, range: NSRange(location: 0, length: (l as NSString).length)) else { return nil }
+            return (l as NSString).substring(with: m.range(at: 1))
+        }
+        guard let listed = trimmed.indices.first(where: { indexTitle($0) == "RISK FACTORS" }),
+              let start = trimmed.indices.first(where: { $0 > listed && trimmed[$0] == "RISK FACTORS" }) else { return nil }
+        let titles = Set((0..<start).compactMap(indexTitle)).subtracting(["RISK FACTORS"])
+        guard let end = trimmed.indices.first(where: { $0 > start && titles.contains(trimmed[$0]) }) else { return nil }
+        let risks = lines[(start + 1)..<end].joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard risks.count > 2_000 else { return nil }
+        let rest = (lines[..<start] + ["[Risk factors: see Item 1A]"] + lines[end...]).joined(separator: "\n")
+        return (risks, rest)
     }
 }

@@ -32,11 +32,25 @@ public struct RiskDiff: Hashable, Sendable {
 
 public enum RiskFactorDiffer {
     /// Paragraphs worth comparing. Lines under 60 characters (page numbers, short headings, table
-    /// fragments) are skipped; risk-factor headings are usually full sentences and are kept.
+    /// fragments) are skipped; risk-factor headings are usually full sentences and are kept. A line that
+    /// starts in lower case continues an unfinished paragraph: one cut by a page break or line wrapping
+    /// (JPMorgan's), which would otherwise count as a removed and an added paragraph.
     public static func paragraphs(_ text: String) -> [String] {
-        text.components(separatedBy: "\n")
-            .map { $0.trimmingCharacters(in: .whitespaces) }
-            .filter { $0.count >= 60 && !$0.lowercased().hasPrefix("table of contents") }
+        var out: [String] = []
+        for raw in text.components(separatedBy: "\n") {
+            let line = raw.trimmingCharacters(in: .whitespaces)
+            if let first = line.first, first.isLowercase, let last = out.last, !endsSentence(last) {
+                out[out.count - 1] = last + " " + line
+            } else if line.count >= 60 && !line.lowercased().hasPrefix("table of contents") {
+                out.append(line)
+            }
+        }
+        return out
+    }
+
+    static func endsSentence(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: CharacterSet(charactersIn: "”’\")' "))
+        return t.last.map { ".;:?!".contains($0) } ?? true
     }
 
     static func normalize(_ s: String) -> String {
